@@ -22,7 +22,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Templates, Daily notes | šablony (viz níže), denní poznámky | **náhrada** |
 | Note composer | modul `note-composer`: sloučit poznámku do jiné, extrahovat výběr do nové, rozdělit poznámku podle nadpisů nebo v místě kurzoru | **náhrada** |
 | File recovery | lokální historie verzí souborů | **náhrada** |
-| Graph | graf odkazů | **náhrada** |
+| Graph | graf odkazů s legendou barev | **náhrada** |
 | Canvas | nekonečné plátno | **základ**: karty souborů jen úryvek, nejde měnit barvy karet |
 | Bases | pohledy nad poznámkami (tabulka, karty, kanban, kalendář) | **základ**: jen blok `base` (tabulka, karty), chybí soubory `.base`, kanban, kalendář |
 | Kontrola pravopisu (Editor) | modul `spellcheck`: přibalené slovníky češtiny a angličtiny, návrhy v kontextovém menu, `.samar/slovnik.txt` | **náhrada**, další jazyky přes slovníky ve formátu Hunspellu (`spellcheck.languages`) |
@@ -30,6 +30,8 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Zoom (Ctrl+kolečko, Ctrl+=/-/0) | modul `zoom`: velikost písma editoru, pamatuje si ji i po restartu | **náhrada** |
 | Export to PDF, Print, Copy as HTML | modul `export`: PDF vlastní sazbou, HTML soubor i do schránky, tisk přes PDF; vlastní bloky a embedy jako jejich výsledek | **základ**: „tisk“ otevře PDF v systémovém prohlížeči (`xdg-open`), tiskový dialog Samar nemá |
 | Čísla řádků (Editor) | volba Nastavení → Editor → Čísla řádků | **náhrada** |
+| Hotkeys | Nastavení → Zkratky: všechny příkazy palety kromě přepínání modulů, nahrávání klikem, kolize, filtr podle názvu i kláves | **náhrada** |
+| Appearance | motivy, písma ze systému, barvy motivu a zvýraznění, efekty; pro vault i pro všechny vaulty | **náhrada**, bez vlastních CSS |
 | Hledat a nahradit ve vaultu (Search) | „Hledat a nahradit ve vaultu…“ (`Ctrl+Shift+H`): náhled, potvrzení, vrácení | **náhrada** |
 
 ## Komunitní pluginy
@@ -48,9 +50,9 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Advanced Tables | modul `tables`: Tab/Enter navigace, zarovnání, vzorce (vypnutý = tabulky jsou prostý text) | **náhrada** |
 | Table of Contents | blok `toc` a panel osnovy | **náhrada** |
 | cMenu | plovoucí formátovací lišta nad výběrem | **náhrada** |
-| Note Toolbar | modul `note-toolbar`: lišta nad editorem z `[[toolbar.item]]` | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
+| Note Toolbar | modul `note-toolbar`: lišta nad editorem, tlačítka z formuláře v Nastavení (`[[toolbar.item]]`) | **náhrada** (lišta nad klávesnicí na Androidu je pevná, 14 tlačítek, nejde nastavit) |
 | Tasks | úkoly `- [ ]` s daty, opakováním, prioritou a dotazy | **náhrada** |
-| TaskNotes | pohledy na úkoly: seznam, kanban, kalendář, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
+| TaskNotes | pohledy na úkoly: seznam s hotovými filtry i vlastním dotazem, kanban, měsíc, agenda, pomodoro, měření času | **základ**: úkoly jsou řádky, ne samostatné poznámky s vlastnostmi |
 | Kanban | kanban nad `.md` souborem | **náhrada** |
 | Linter | formátování při uložení Ctrl+S (pravidla `[linter]` v `config.toml`) | **ano**: pravidla markdownlint s automatickou opravou a stejnými výchozími hodnotami (25 pravidel, ADR 0054; MD018, MD020 a MD037 ve výchozím stavu vypnuté, aby Obsidian ukázal poznámku stejně), čas úpravy; kresby Excalidraw a nástěnky Kanban nemění; pravidla bez opravy (MD001, MD013…) nehlásí |
 | MetaEdit | rychlá úprava frontmatteru, hromadné změny | **náhrada** |
@@ -95,7 +97,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 - Prompty: `{{prompt:Název projektu}}` se zeptá při vytvoření, `{{select:a|b|c}}` nabídne výběr.
 - JS v šabloně: `{{js: ... }}` (QuickJS, stejné API jako bloky).
 - Pravidla: šablona podle složky (nová poznámka v `Projekty/` → šablona `projekt`),
-  `[[templates.rule]]` v `config.toml`.
+  formulář v Nastavení u modulu Šablony (`[[templates.rule]]` v `config.toml`).
 - Vložení šablony do otevřené poznámky: příkaz „Šablona: vložit do poznámky…“.
 - Denní poznámky jsou šablona + cesta s datem (`[daily-notes]`, `[weekly-notes]`, `[monthly-notes]`),
   kalendář je záložka pravého panelu.

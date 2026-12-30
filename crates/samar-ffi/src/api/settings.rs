@@ -149,6 +149,8 @@ pub fn settings_schema(state: &VaultState) -> SettingsSchemaDto {
             let (kind, min, max, choices) = match setting.kind {
                 Kind::Bool => ("bool", None, None, Vec::new()),
                 Kind::Int { min, max } => ("int", Some(min), Some(max), Vec::new()),
+                // Pro dotykové zařízení je to číslo od nuly; hodnotu pod minimem odmítne zápis.
+                Kind::AutoInt { max, .. } => ("int", Some(0), Some(max), Vec::new()),
                 Kind::Text => ("text", None, None, Vec::new()),
                 Kind::Choice(choices) => (
                     "choice",

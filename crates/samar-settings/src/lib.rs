@@ -10,8 +10,8 @@ pub use samar_core::settings::{Kind, Setting, Value};
 use samar_core::Period;
 use samar_core::module_ids::{
     AGENT, CANVAS, DAILY_NOTES, DRAWIO, EMOJI, EXCALIDRAW, EXPORT, FOLDER_NOTES, GRAPH, HISTORY,
-    JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASKS, TEMPLATES,
-    TIME,
+    JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASK_VIEWS, TASKS,
+    TEMPLATES, TIME,
 };
 
 /// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
@@ -50,6 +50,7 @@ pub fn section_name(id: &str) -> Option<&'static str> {
 pub fn module_settings(id: &str) -> Vec<Setting> {
     match id {
         TASKS => tasks_settings(),
+        TASK_VIEWS => task_view_settings(),
         TIME => time_settings(),
         MAP => vec![map_network_setting()],
         SYNC => sync_settings(),
@@ -156,7 +157,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "editor.mode",
             section: "editor",
             label: "Výchozí režim",
-            description: "Režim, ve kterém se poznámky otevírají (pravidla [[editor.rule]] mají přednost).",
+            description: "Režim, ve kterém se poznámky otevírají (režim podle složky v seznamu níže má přednost).",
             kind: Kind::Choice(MODES),
             default: Value::Text("live-preview".to_owned()),
         },
@@ -236,8 +237,11 @@ pub fn core_schema() -> Vec<Setting> {
             key: "editor.line-width",
             section: "editor",
             label: "Šířka řádku",
-            description: "Nejširší řádek textu v pixelech, editor se vycentruje; 0 = celá šířka panelu (méně než 200 také).",
-            kind: Kind::Int { min: 0, max: 4000 },
+            description: "Nejširší řádek textu v pixelech, nejméně 200; editor se vycentruje. Automaticky = celá šířka panelu.",
+            kind: Kind::AutoInt {
+                min: 200,
+                max: 4000,
+            },
             default: Value::Int(0),
         },
         Setting {
@@ -264,7 +268,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.preset",
             section: "appearance",
             label: "Motiv",
-            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml vaultu.",
+            description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml. Vault s vlastním motivem nepřebírá společné barvy, efekty ani ikony.",
             kind: Kind::Choice(samar_theme::PRESETS),
             default: Value::Text("default".to_owned()),
         },
@@ -293,30 +297,6 @@ pub fn core_schema() -> Vec<Setting> {
             default: Value::Int(13),
         },
         Setting {
-            key: "theme.colors.accent",
-            section: "appearance",
-            label: "Barva zvýraznění",
-            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.fg",
-            section: "appearance",
-            label: "Barva textu",
-            description: "Zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
-            key: "theme.colors.bg",
-            section: "appearance",
-            label: "Barva pozadí",
-            description: "Zápis #rrggbb (prázdné = podle motivu).",
-            kind: Kind::Text,
-            default: Value::Text(String::new()),
-        },
-        Setting {
             key: "formatting.colored-tags",
             section: "appearance",
             label: "Barevné tagy",
@@ -333,9 +313,369 @@ pub fn core_schema() -> Vec<Setting> {
             default: Value::Text("yellow".to_owned()),
         },
     ];
+    schema.extend(theme_detail_settings());
     // Volby vzhledu v pohybu (ADR 0057).
     schema.extend(look_settings());
+    schema.push(antialiasing_setting());
+    schema.extend(panel_settings());
+    schema.extend(window_settings());
+    schema.push(first_weekday_setting());
+    schema.extend(tree_settings());
     schema
+}
+
+/// Doladění motivu z `theme.toml`: barvy rolí, barvy zvýraznění, efekty a skin. Nenastavené
+/// (prázdné) je podle motivu.
+fn theme_detail_settings() -> Vec<Setting> {
+    const COLORS: [(&str, &str, &str); 12] = [
+        (
+            "theme.colors.accent",
+            "Hlavní barva",
+            "Barva zvýraznění rozhraní: aktivní prvky, odkazy a kurzor.",
+        ),
+        (
+            "theme.colors.fg",
+            "Barva textu",
+            "Běžný text poznámek i rozhraní.",
+        ),
+        (
+            "theme.colors.bg",
+            "Barva pozadí",
+            "Pozadí editoru a okolí obsahu.",
+        ),
+        (
+            "theme.colors.heading",
+            "Barva nadpisů",
+            "Nadpisy v poznámkách a názvy v rozhraní.",
+        ),
+        (
+            "theme.colors.muted",
+            "Barva tlumeného textu",
+            "Cesty, data, počty a popisy.",
+        ),
+        (
+            "theme.colors.surface",
+            "Barva panelů",
+            "Levý panel, dlaždice, dialogy a bubliny.",
+        ),
+        (
+            "theme.colors.bars",
+            "Barva lišt",
+            "Taby, stavový řádek a lišta úprav.",
+        ),
+        (
+            "theme.colors.border",
+            "Barva okrajů",
+            "Oddělovače a rámečky.",
+        ),
+        (
+            "theme.colors.selection",
+            "Barva výběru",
+            "Podbarvení vybraného řádku a základ barvy označeného textu.",
+        ),
+        (
+            "theme.colors.on_accent",
+            "Text na hlavní barvě",
+            "Text a ikony na ploše v hlavní barvě.",
+        ),
+        (
+            "theme.colors.warning",
+            "Barva varování",
+            "Varování a úkoly po termínu.",
+        ),
+        (
+            "theme.colors.error",
+            "Barva chyb",
+            "Chybové hlášky a neplatné hodnoty.",
+        ),
+    ];
+    const HIGHLIGHT: [(&str, &str); 9] = [
+        ("theme.highlight.yellow", "Žlutá"),
+        ("theme.highlight.green", "Zelená"),
+        ("theme.highlight.cyan", "Tyrkysová"),
+        ("theme.highlight.blue", "Modrá"),
+        ("theme.highlight.purple", "Fialová"),
+        ("theme.highlight.pink", "Růžová"),
+        ("theme.highlight.red", "Červená"),
+        ("theme.highlight.orange", "Oranžová"),
+        ("theme.highlight.grey", "Šedá"),
+    ];
+    const EFFECTS: [(&str, &str, &str); 5] = [
+        (
+            "theme.effects.glow",
+            "Záře",
+            "Záře v hlavní barvě kolem aktivních prvků.",
+        ),
+        (
+            "theme.effects.breathe",
+            "Dýchání záře",
+            "Záře aktivního prvku pomalu sílí a slábne.",
+        ),
+        (
+            "theme.effects.beam",
+            "Tažný paprsek",
+            "Kužel světla pod ikonou sekce při najetí a otevření panelu.",
+        ),
+        (
+            "theme.effects.stars",
+            "Hvězdy",
+            "Hvězdné pozadí v prázdných plochách.",
+        ),
+        (
+            "theme.effects.float",
+            "Vznášení ilustrace",
+            "Ilustrace talíře se pomalu vznáší; ukazuje ji jen skin s ilustracemi.",
+        ),
+    ];
+    const SWITCH: &[(&str, &str)] = &[
+        ("", "Podle motivu"),
+        ("true", "Zapnuto"),
+        ("false", "Vypnuto"),
+    ];
+    let setting = |key, label, description, kind| Setting {
+        key,
+        section: "appearance",
+        label,
+        description,
+        kind,
+        default: Value::Text(String::new()),
+    };
+    let colors = COLORS
+        .into_iter()
+        .map(|(key, label, text)| setting(key, label, text, Kind::Text));
+    let highlight = HIGHLIGHT.into_iter().map(|(key, label)| {
+        let text = "Barva zvýrazněného textu; poslední dvě číslice zápisu #rrggbbaa jsou krytí.";
+        setting(key, label, text, Kind::Text)
+    });
+    let effects = EFFECTS
+        .into_iter()
+        .map(|(key, label, text)| setting(key, label, text, Kind::Choice(SWITCH)));
+    let skin = [
+        setting(
+            "theme.skin.icons",
+            "Ikony sekcí",
+            "Sada ikon v levém panelu.",
+            Kind::Choice(&[
+                ("", "Podle motivu"),
+                ("lucide", "Běžné"),
+                ("space", "Vesmírné"),
+            ]),
+        ),
+        setting(
+            "theme.skin.illustrations",
+            "Ilustrace",
+            "Obrázky na uvítací obrazovce a v prázdných panelech.",
+            Kind::Choice(&[("", "Podle motivu"), ("none", "Žádné"), ("ufo", "UFO")]),
+        ),
+    ];
+    colors.chain(highlight).chain(effects).chain(skin).collect()
+}
+
+/// Klíč vyhlazování hran (MSAA).
+pub const ANTIALIASING_KEY: &str = "appearance.antialiasing";
+
+/// Vyhlazování hran; čte se při startu, než je otevřený vault, proto jen ze společného nastavení.
+pub fn antialiasing_setting() -> Setting {
+    Setting {
+        key: ANTIALIASING_KEY,
+        section: "appearance",
+        label: "Vyhlazování hran",
+        description: "Hladší hrany grafů, kreseb a ikon (MSAA). Automaticky = vypne se jen na starších grafikách Intel, kde se kreslí s chybami. Projeví se po restartu aplikace; proměnná prostředí SAMAR_MSAA má přednost.",
+        kind: Kind::Choice(&[
+            ("auto", "Automaticky"),
+            ("on", "Zapnuto"),
+            ("off", "Vypnuto"),
+        ]),
+        default: Value::Text("auto".to_owned()),
+    }
+}
+
+/// Klíče voleb bočních panelů.
+pub const LEFT_WIDTH_KEY: &str = "panels.left-width";
+pub const RIGHT_WIDTH_KEY: &str = "panels.right-width";
+pub const REMEMBER_WIDTH_KEY: &str = "panels.remember-width";
+pub const RIGHT_TAB_KEY: &str = "panels.right-tab";
+
+/// Boční panely: šířky a výchozí záložka pravého panelu.
+fn panel_settings() -> [Setting; 4] {
+    let width = |key, label, description| Setting {
+        key,
+        section: "appearance",
+        label,
+        description,
+        kind: Kind::AutoInt {
+            min: 120,
+            max: 1200,
+        },
+        default: Value::Int(0),
+    };
+    [
+        width(
+            LEFT_WIDTH_KEY,
+            "Šířka levého panelu",
+            "Šířka v pixelech, nejméně 120. Automaticky = pětina okna.",
+        ),
+        width(
+            RIGHT_WIDTH_KEY,
+            "Šířka pravého panelu",
+            "Šířka v pixelech, nejméně 120. Automaticky = čtvrtina místa vedle levého panelu.",
+        ),
+        Setting {
+            key: REMEMBER_WIDTH_KEY,
+            section: "appearance",
+            label: "Pamatovat ruční změnu šířky",
+            description: "Šířka panelu změněná tažením platí i po restartu. Vypnuto = po startu platí šířky nastavené výš.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: RIGHT_TAB_KEY,
+            section: "appearance",
+            label: "Záložka pravého panelu",
+            description: "Která záložka je v pravém panelu vidět po otevření vaultu. Záložka vypnutého modulu se nahradí odkazy.",
+            kind: Kind::Choice(&[
+                ("links", "Odkazy"),
+                ("outline", "Osnova"),
+                ("properties", "Vlastnosti"),
+                ("tags", "Tagy"),
+                ("calendar", "Kalendář"),
+            ]),
+            default: Value::Text("links".to_owned()),
+        },
+    ]
+}
+
+/// Klíče voleb okna.
+pub const REMEMBER_WINDOW_KEY: &str = "window.remember";
+pub const WINDOW_WIDTH_KEY: &str = "window.width";
+pub const WINDOW_HEIGHT_KEY: &str = "window.height";
+
+/// Okno aplikace; čte se při startu, než je otevřený vault, proto jen ze společného nastavení.
+pub fn window_settings() -> [Setting; 3] {
+    [
+        Setting {
+            key: REMEMBER_WINDOW_KEY,
+            section: "general",
+            label: "Pamatovat velikost a polohu okna",
+            description: "Okno se po startu otevře tak velké a tam, kde bylo při zavření. Polohu na Waylandu určuje systém, tam se pamatuje jen velikost.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: WINDOW_WIDTH_KEY,
+            section: "general",
+            label: "Šířka okna",
+            description: "Šířka po startu v pixelech, když se nepamatuje poslední. Projeví se po restartu aplikace.",
+            kind: Kind::Int {
+                min: 640,
+                max: 7680,
+            },
+            default: Value::Int(1280),
+        },
+        Setting {
+            key: WINDOW_HEIGHT_KEY,
+            section: "general",
+            label: "Výška okna",
+            description: "Výška po startu v pixelech, když se nepamatuje poslední. Projeví se po restartu aplikace.",
+            kind: Kind::Int {
+                min: 400,
+                max: 4320,
+            },
+            default: Value::Int(800),
+        },
+    ]
+}
+
+/// Klíč prvního dne týdne.
+pub const FIRST_WEEKDAY_KEY: &str = "calendar.first-weekday";
+
+fn first_weekday_setting() -> Setting {
+    Setting {
+        key: FIRST_WEEKDAY_KEY,
+        section: "general",
+        label: "První den týdne",
+        description: "Kterým dnem začíná týden v kalendáři denních poznámek, u úkolů, ve výběru data a v souhrnu času. Čísla týdnů a názvy týdenních poznámek zůstávají podle ISO (od pondělí).",
+        kind: Kind::Choice(&[
+            ("monday", "Pondělí"),
+            ("sunday", "Neděle"),
+            ("saturday", "Sobota"),
+        ]),
+        default: Value::Text("monday".to_owned()),
+    }
+}
+
+/// Klíče řazení stromu souborů.
+pub const TREE_SORT_KEY: &str = "tree.sort";
+pub const TREE_DESCENDING_KEY: &str = "tree.sort-descending";
+pub const TREE_FOLDERS_FIRST_KEY: &str = "tree.folders-first";
+
+/// Trvalé řazení stromu souborů.
+pub fn tree_settings() -> [Setting; 3] {
+    [
+        Setting {
+            key: TREE_SORT_KEY,
+            section: "files",
+            label: "Řazení stromu",
+            description: "Podle čeho se řadí soubory ve stromu. Tlačítko řazení nad stromem ho změní jen do zavření vaultu.",
+            kind: Kind::Choice(&[
+                ("name", "Název"),
+                ("modified", "Změněno"),
+                ("created", "Vytvořeno"),
+            ]),
+            default: Value::Text("name".to_owned()),
+        },
+        Setting {
+            key: TREE_DESCENDING_KEY,
+            section: "files",
+            label: "Řadit sestupně",
+            description: "Názvy od Z do A, u data nejnovější nahoře. Vypnuto = od A do Z, nejstarší nahoře.",
+            kind: Kind::Bool,
+            default: Value::Bool(false),
+        },
+        Setting {
+            key: TREE_FOLDERS_FIRST_KEY,
+            section: "files",
+            label: "Složky první",
+            description: "Složky jsou ve stromu před soubory. Vypnuto = řadí se společně se soubory.",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
+    ]
+}
+
+/// Klíče výchozího pohledu a filtru úkolů.
+pub const TASK_VIEW_KEY: &str = "tasks.default-view";
+pub const TASK_FILTER_KEY: &str = "tasks.default-filter";
+
+fn task_view_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: TASK_VIEW_KEY,
+            section: TASK_VIEWS,
+            label: "Výchozí pohled",
+            description: "Který pohled Úkoly ukážou po otevření vaultu.",
+            kind: Kind::Choice(&[
+                ("list", "Seznam"),
+                ("kanban", "Kanban"),
+                ("month", "Měsíc"),
+                ("agenda", "Agenda"),
+            ]),
+            default: Value::Text("list".to_owned()),
+        },
+        Setting {
+            key: TASK_FILTER_KEY,
+            section: TASK_VIEWS,
+            label: "Výchozí filtr",
+            description: "Které úkoly Úkoly ukážou po otevření vaultu.",
+            kind: Kind::Choice(&[
+                ("open", "Nehotové"),
+                ("today", "Dnes"),
+                ("overdue", "Po termínu"),
+                ("all", "Vše"),
+            ]),
+            default: Value::Text("open".to_owned()),
+        },
+    ]
 }
 
 /// Klíč prodlevy automatického uložení. V `config.toml` je v milisekundách, zadává se
@@ -383,7 +723,8 @@ pub fn display_unit(key: &str) -> Option<Unit> {
         | "pomodoro.short-break"
         | "pomodoro.long-break"
         | "sync.interval" => Some(MINUTES),
-        "editor.line-width" | "theme.font.size" | "reader.font-size" => Some(PIXELS),
+        "editor.line-width" | "theme.font.size" | "reader.font-size" | LEFT_WIDTH_KEY
+        | RIGHT_WIDTH_KEY | WINDOW_WIDTH_KEY | WINDOW_HEIGHT_KEY => Some(PIXELS),
         TIP_DELAY | "links.preview-delay" => Some(MILLISECONDS),
         _ => None,
     }
@@ -440,6 +781,81 @@ impl Unit {
     }
 }
 
+/// Co u volby znamená nula, je-li to jiné než množství: ukazuje se místo „0 px“.
+pub fn zero_word(setting: &Setting) -> Option<&'static str> {
+    match (setting.kind, setting.key) {
+        (Kind::AutoInt { .. }, _) => Some("automaticky"),
+        (_, "editor.indent") => Some("tabulátor"),
+        (_, "sync.interval") => Some("jen ručně"),
+        (_, "history.max-mb") => Some("bez stropu"),
+        (_, "canvas.snap" | "excalidraw.snap" | "drawio.snap") => Some("vypnuto"),
+        _ => None,
+    }
+}
+
+/// Závislost volby: něco dělá, jen když má jiná volba některou z hodnot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dependency {
+    /// Klíč řídící volby.
+    pub key: &'static str,
+    /// Její hodnoty ([`Value::as_text`]), se kterými závislá volba platí.
+    pub values: &'static [&'static str],
+    /// Platí závislá volba i s nenastavenou řídící volbou? `None` = rozhoduje výchozí hodnota.
+    pub unset: Option<bool>,
+    /// Proč volba teď nic nedělá, pro uživatele.
+    pub reason: &'static str,
+}
+
+impl Dependency {
+    /// Platí závislá volba, když má řídící hodnotu `value` (`explicit` = je v nastavení zapsaná)?
+    pub fn met(&self, value: &Value, explicit: bool) -> bool {
+        match self.unset {
+            Some(met) if !explicit => met,
+            _ => self.values.contains(&value.as_text().as_str()),
+        }
+    }
+}
+
+/// Na čem závisí volba `key`; `None` = platí vždy.
+pub fn depends_on(key: &str) -> Option<Dependency> {
+    let dependency = |key, values, unset, reason| {
+        Some(Dependency {
+            key,
+            values,
+            unset,
+            reason,
+        })
+    };
+    match key {
+        // Vyplněná poznámka se otevře i s nenastaveným „Při spuštění otevřít“ (`startup_choice`).
+        "homepage" => dependency(
+            STARTUP_KEY,
+            &["note"],
+            Some(true),
+            "Použije se, když „Při spuštění otevřít“ je Vybraná poznámka.",
+        ),
+        "new-notes.folder" => dependency(
+            "new-notes.location",
+            &["folder"],
+            None,
+            "Použije se, když „Nové poznámky“ jsou v Pevné složce.",
+        ),
+        WINDOW_WIDTH_KEY | WINDOW_HEIGHT_KEY => dependency(
+            REMEMBER_WINDOW_KEY,
+            &["false"],
+            None,
+            "Nepoužije se, dokud je zapnuté „Pamatovat velikost a polohu okna“.",
+        ),
+        "theme.effects.breathe" | "theme.effects.beam" | "theme.effects.float" => dependency(
+            REDUCE_MOTION,
+            &["false"],
+            None,
+            "Nepoužije se, dokud je zapnuté „Omezit animace“.",
+        ),
+        _ => None,
+    }
+}
+
 /// Text hodnoty do pole volby, bez přípony jednotky.
 pub fn input_text(setting: &Setting, value: &Value) -> String {
     match (display_unit(setting.key), value) {
@@ -452,12 +868,29 @@ pub fn input_text(setting: &Setting, value: &Value) -> String {
 /// popiskem, ne klíčem: ten uživatel okna Nastavení nezná.
 pub fn parse_input(setting: &Setting, text: &str) -> Result<Value, String> {
     let label = setting.label;
-    let Kind::Int { min, max } = setting.kind else {
-        return setting
-            .parse_input(text)
-            .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
-    };
     let unit = display_unit(setting.key);
+    let (min, max) = match setting.kind {
+        Kind::Int { min, max } => (min, max),
+        Kind::AutoInt { min, max } => {
+            let word = text.trim();
+            if word.is_empty() || Some(word) == zero_word(setting) {
+                return Ok(Value::Int(0));
+            }
+            let value = unit.map_or_else(|| word.parse().ok(), |unit| unit.parse(word));
+            return value
+                .filter(|value| *value == 0 || (min..=max).contains(value))
+                .map(Value::Int)
+                .ok_or_else(|| {
+                    let max = unit.map_or_else(|| max.to_string(), |unit| unit.text(max));
+                    format!("{label} musí být od {min} do {max}, nebo 0 (automaticky).")
+                });
+        }
+        Kind::Bool | Kind::Text | Kind::Choice(_) => {
+            return setting
+                .parse_input(text)
+                .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
+        }
+    };
     let value = match unit {
         Some(unit) => unit.parse(text),
         None => text.trim().parse().ok(),
@@ -888,11 +1321,14 @@ pub fn sync_settings() -> Vec<Setting> {
 pub fn global_only(key: &str) -> bool {
     key.starts_with("sync.")
         || key.starts_with("jira.")
+        // Okno vzniká dřív, než se otevře vault.
+        || key.starts_with("window.")
         || matches!(
             key,
             "map.network"
                 | "images.network"
                 | RESTORE_KEY
+                | ANTIALIASING_KEY
                 | "media-import.network"
                 | "agent.command"
                 | "agent.trust-vault-config"
@@ -918,8 +1354,9 @@ pub fn spell_languages_setting() -> Setting {
         key: "spellcheck.languages",
         section: SPELLCHECK,
         label: "Jazyky",
-        description: "Slovníky oddělené čárkou. Přibalené jsou cs_CZ a en_US, další ve formátu Hunspellu \
-                      jde přidat. Slovo je správně, když ho zná kterýkoli z nich.",
+        description: "Ve kterých jazycích se kontroluje pravopis. Přibalená je čeština a angličtina, \
+                      další slovníky ve formátu Hunspellu jde přidat. Slovo je správně, když ho \
+                      zná kterýkoli z vybraných jazyků.",
         kind: Kind::Text,
         default: Value::Text("cs_CZ, en_US".to_owned()),
     }
@@ -1055,7 +1492,7 @@ fn templates_settings() -> Vec<Setting> {
             key: "templates.default",
             section: TEMPLATES,
             label: "Výchozí šablona",
-            description: "Šablona nové poznámky, na kterou neplatí žádné pravidlo [[templates.rule]] (prázdné = žádná).",
+            description: "Šablona nové poznámky, na kterou neplatí žádná šablona podle složky (prázdné = žádná).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -1289,13 +1726,73 @@ mod tests {
             assert_eq!(error, "Odsazení musí být číslo od 0 do 8.");
         }
         assert_eq!(parse_input(indent, " 4 "), Ok(Value::Int(4)));
-        for setting in schema
-            .iter()
-            .filter(|s| matches!(s.kind, Kind::Int { .. } | Kind::Choice(_)))
-        {
+        for setting in schema.iter().filter(|s| {
+            matches!(
+                s.kind,
+                Kind::Int { .. } | Kind::AutoInt { .. } | Kind::Choice(_)
+            )
+        }) {
             let error = parse_input(setting, "nesmysl").expect_err(setting.key);
             assert!(error.starts_with(setting.label), "{error}");
             assert!(!error.contains(setting.key), "{error}");
+        }
+    }
+
+    #[test]
+    fn automatic_widths_refuse_numbers_below_the_minimum() {
+        let schema = full_schema();
+        for (key, min, max) in [
+            (LEFT_WIDTH_KEY, 120, 1200),
+            (RIGHT_WIDTH_KEY, 120, 1200),
+            ("editor.line-width", 200, 4000),
+        ] {
+            let setting = schema.iter().find(|s| s.key == key).expect(key);
+            assert_eq!(setting.kind, Kind::AutoInt { min, max });
+            assert_eq!(zero_word(setting), Some("automaticky"));
+            for text in ["0", "", "automaticky"] {
+                assert_eq!(parse_input(setting, text), Ok(Value::Int(0)), "{text}");
+            }
+            let below = (min - 1).to_string();
+            let error = parse_input(setting, &below).expect_err(key);
+            assert_eq!(
+                error,
+                format!(
+                    "{} musí být od {min} do {max} px, nebo 0 (automaticky).",
+                    setting.label
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn dependencies_name_existing_options_and_values() {
+        let schema = full_schema();
+        for setting in &schema {
+            let Some(dependency) = depends_on(setting.key) else {
+                continue;
+            };
+            let control = schema
+                .iter()
+                .find(|s| s.key == dependency.key)
+                .expect(setting.key);
+            for value in dependency.values {
+                assert!(control.parse_input(value).is_ok(), "{}", setting.key);
+            }
+        }
+        let homepage = depends_on("homepage").expect("závislost");
+        let text = |value: &str| Value::Text(value.to_owned());
+        assert!(homepage.met(&text("home"), false) && homepage.met(&text("note"), true));
+        assert!(!homepage.met(&text("home"), true));
+        let width = depends_on(WINDOW_WIDTH_KEY).expect("závislost");
+        assert!(width.met(&Value::Bool(false), false) && !width.met(&Value::Bool(true), true));
+    }
+
+    #[test]
+    fn descriptions_do_not_point_to_the_file_format() {
+        let modules = samar_core::BUILTIN_MODULES.iter().map(|m| m.description);
+        let options = full_schema();
+        for text in options.iter().map(|s| s.description).chain(modules) {
+            assert!(!text.contains("[["), "{text}");
         }
     }
 

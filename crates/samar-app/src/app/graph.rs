@@ -14,8 +14,11 @@ use iced::{Color, Element, Length, Point, Rectangle, Size, Vector, mouse};
 use samar_graph::{Filter, Graph, GroupBy, Layout, NoteNode, RINGS, RadarItem, RadarPoint, radar};
 use samar_index::{Answer, Lookup, PageInfo};
 
+use super::bars::plural;
+use super::focus_ring::stop_id;
 use super::links::Pending;
 use super::shifted::Shifted;
+use super::sidebar::text_width;
 use super::{Message, Samar};
 use crate::style;
 
@@ -28,6 +31,10 @@ pub(crate) const FRAME: std::time::Duration = std::time::Duration::from_millis(1
 const WARMUP_STEPS: usize = 60;
 /// Nejvyšší počet popisků uzlů najednou.
 const MAX_LABELS: usize = 120;
+/// Od jakého přiblížení se popisky uzlů kreslí, jejich písmo a mezera od uzlu.
+const LABEL_ZOOM: f32 = 0.8;
+const LABEL_SIZE: f32 = 13.0;
+const LABEL_GAP: f32 = 4.0;
 /// Okraj (v bodech) kolem plátna, který se kreslí navíc. O tolik jde graf posunout tažením bez
 /// nového kreslení geometrie (#138).
 const PAN_MARGIN: f32 = 300.0;
@@ -42,6 +49,39 @@ const PALETTE: [(u8, u8, u8); 8] = [
     (0x98, 0xc3, 0x79),
     (0xbe, 0x5a, 0x9c),
 ];
+
+/// Barva skupin, na které v [`PALETTE`] nezbylo místo; jiná než barva uzlu bez skupiny.
+const REST_COLOR: (u8, u8, u8) = (0x80, 0x86, 0x90);
+/// Pořadí skupiny „ostatní“, hned za barvami palety.
+const REST: usize = PALETTE.len();
+
+/// Přidělí skupinám barvy: vlastní dostane jen tolik nejčastějších, kolik je v paletě odlišných
+/// barev, ostatní se sloučí do „ostatní“. Vrací barvu každé původní skupiny a názvy v legendě.
+fn color_slots(
+    names: &[String],
+    members: impl Iterator<Item = usize>,
+) -> (Vec<usize>, Vec<String>) {
+    if names.len() <= PALETTE.len() {
+        return ((0..names.len()).collect(), names.to_vec());
+    }
+    let mut counts = vec![0_usize; names.len()];
+    for group in members {
+        if let Some(count) = counts.get_mut(group) {
+            *count += 1;
+        }
+    }
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by_key(|&group| std::cmp::Reverse(counts[group]));
+    order.truncate(PALETTE.len());
+    // V legendě zůstávají skupiny v původním (abecedním) pořadí.
+    order.sort_unstable();
+    let slots = (0..names.len())
+        .map(|group| order.iter().position(|&kept| kept == group).unwrap_or(REST))
+        .collect();
+    let mut shown: Vec<String> = order.iter().map(|&group| names[group].clone()).collect();
+    shown.push("ostatní".to_owned());
+    (slots, shown)
+}
 
 /// Co graf ukazuje.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -66,6 +106,8 @@ pub(crate) enum GraphMessage {
     Orphans(bool),
     Depth(usize),
     Labels(bool),
+    /// Rozbalit nebo sbalit legendu barev.
+    Legend(bool),
     /// Posun kamery o vektor v bodech obrazovky.
     Pan(Vector),
     /// Konec posunu tažením: geometrie se nakreslí znovu pro nový posun.
@@ -161,6 +203,22 @@ impl Camera {
     }
 }
 
+/// Levý okraj popisku širokého `width` u uzlu na `x` s poloměrem `r`: vpravo od uzlu, a když by
+/// tam přetekl plátno široké `room`, vlevo. Popisek uzlu mimo plátno zůstává vpravo.
+fn label_left(x: f32, r: f32, width: f32, room: f32) -> f32 {
+    let right = x + r + LABEL_GAP;
+    if x > room || right + width <= room {
+        return right;
+    }
+    let left = x - r - LABEL_GAP - width;
+    if left >= 0.0 {
+        left
+    } else {
+        // Nevejde se na žádnou stranu: přisune se k okraji, aby byl vidět co nejdelší.
+        (room - width).max(0.0)
+    }
+}
+
 /// Uzel pod bodem plátna (nejbližší, jehož kruh bod pokrývá).
 pub(crate) fn node_at(
     positions: &[[f32; 2]],
@@ -198,6 +256,8 @@ pub(crate) struct GraphState {
     pub group_by: GroupBy,
     pub depth: usize,
     pub labels: bool,
+    /// Je rozbalená legenda barev?
+    legend: bool,
     node_size: f32,
     topic_key: String,
     priority_key: String,
@@ -210,6 +270,8 @@ pub(crate) struct GraphState {
     groups: Vec<Option<usize>>,
     group_names: Vec<String>,
     radii: Vec<f32>,
+    /// Šířky popisků uzlů v bodech obrazovky.
+    label_widths: Vec<f32>,
     layout: Layout,
     pub camera: Camera,
     canvas_size: Size,
@@ -219,6 +281,9 @@ pub(crate) struct GraphState {
     follow: bool,
     pub hover: Option<usize>,
     radar_topics: Vec<String>,
+    /// Barva každého tématu radaru a názvy barev v legendě.
+    radar_slots: Vec<usize>,
+    radar_names: Vec<String>,
     radar_points: Vec<RadarPoint>,
     radar_items: Vec<RadarItem>,
     pub cache: canvas::Cache,
@@ -243,6 +308,7 @@ impl Default for GraphState {
             group_by: GroupBy::Tag,
             depth: 2,
             labels: true,
+            legend: false,
             node_size: 5.0,
             topic_key: "topic".to_owned(),
             priority_key: "priority".to_owned(),
@@ -253,12 +319,15 @@ impl Default for GraphState {
             groups: Vec::new(),
             group_names: Vec::new(),
             radii: Vec::new(),
+            label_widths: Vec::new(),
             layout: Layout::new(0, &[]),
             camera: Camera::default(),
             canvas_size: Size::new(800.0, 600.0),
             follow: true,
             hover: None,
             radar_topics: Vec::new(),
+            radar_slots: Vec::new(),
+            radar_names: Vec::new(),
             radar_points: Vec::new(),
             radar_items: Vec::new(),
             cache: canvas::Cache::default(),
@@ -297,6 +366,80 @@ impl GraphState {
         }
     }
 
+    /// Kamera na celý graf: počítá i s popisky vpravo od uzlů, dokud se kvůli nim nemusí
+    /// oddálit tak, že by se popisky přestaly kreslit.
+    fn fitted(&self) -> Camera {
+        let points = self.layout.positions();
+        let size = self.canvas_size;
+        let plain = Camera::fit(points, size);
+        if !self.labels || plain.zoom < LABEL_ZOOM || points.is_empty() {
+            return plain;
+        }
+        // Vodorovný rozsah uzlů s popisky při přiblížení `zoom`, bez posunu kamery.
+        let extent = |zoom: f32| {
+            points
+                .iter()
+                .zip(self.radii.iter().zip(&self.label_widths))
+                .fold(
+                    (f32::MAX, f32::MIN),
+                    |(left, right), (p, (radius, width))| {
+                        let r = radius * zoom.sqrt();
+                        let x = p[0] * zoom;
+                        (left.min(x - r), right.max(x + r + LABEL_GAP + width))
+                    },
+                )
+        };
+        let room = size.width - 40.0;
+        let fits = |zoom: f32| {
+            let (left, right) = extent(zoom);
+            right - left <= room
+        };
+        let mut zoom = plain.zoom;
+        if !fits(zoom) {
+            let (mut low, mut high) = (LABEL_ZOOM, zoom);
+            if !fits(low) {
+                // Ani tak se nevejdou: popisky u kraje se kreslí vlevo od uzlu.
+                return plain;
+            }
+            for _ in 0..12 {
+                let middle = (low + high) / 2.0;
+                if fits(middle) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            zoom = low;
+        }
+        let (left, right) = extent(zoom);
+        Camera {
+            pan: Vector::new(-(left + right) / 2.0, plain.pan.y / plain.zoom * zoom),
+            zoom,
+        }
+    }
+
+    /// Skupiny pro legendu: název a barva (`None` = uzly bez skupiny).
+    fn legend_groups(&self) -> Vec<(String, Option<usize>)> {
+        let names = match self.mode {
+            Mode::Radar => &self.radar_names,
+            _ => &self.group_names,
+        };
+        let mut groups: Vec<(String, Option<usize>)> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.clone(), Some(index)))
+            .collect();
+        if self.mode != Mode::Radar && self.groups.contains(&None) {
+            let rest = match self.group_by {
+                GroupBy::Tag => "bez tagu",
+                GroupBy::Folder => "kořen vaultu",
+                GroupBy::None => "poznámky",
+            };
+            groups.push((rest.to_owned(), None));
+        }
+        groups
+    }
+
     /// Zahodí nakreslenou geometrii; nová se nakreslí pro aktuální posun kamery.
     fn redraw(&mut self) {
         self.cache.clear();
@@ -319,7 +462,7 @@ impl GraphState {
             self.layout.step();
             steps += 1;
         }
-        self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+        self.camera = self.fitted();
         self.follow = true;
         self.redraw();
     }
@@ -334,7 +477,7 @@ impl GraphState {
         if self.is_animating() {
             self.layout.step();
             if self.follow {
-                self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+                self.camera = self.fitted();
             }
             self.redraw();
         }
@@ -367,10 +510,29 @@ impl GraphState {
             _ => self.full.filtered(&self.filter),
         };
         let (groups, names) = graph.groups(self.group_by);
+        let (slots, names) = color_slots(&names, groups.iter().copied().flatten());
+        let groups = groups
+            .into_iter()
+            .map(|group| group.and_then(|group| slots.get(group).copied()))
+            .collect();
         let degrees = graph.degrees();
         self.radii = degrees
             .iter()
             .map(|d| radius_of(*d, self.node_size))
+            .collect();
+        // Přesné měření jen tam, kde se popisky opravdu ukážou; velký graf je kreslí až po
+        // přiblížení a stačí mu odhad.
+        let exact = graph.nodes.len() <= MAX_LABELS;
+        self.label_widths = graph
+            .nodes
+            .iter()
+            .map(|node| {
+                if exact {
+                    text_width(&node.title, iced::Font::default(), LABEL_SIZE)
+                } else {
+                    node.title.chars().count() as f32 * LABEL_SIZE * 0.55
+                }
+            })
             .collect();
         let seed: Vec<Option<[f32; 2]>> = graph
             .nodes
@@ -384,7 +546,7 @@ impl GraphState {
             for _ in 0..WARMUP_STEPS {
                 self.layout.step();
             }
-            self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+            self.camera = self.fitted();
             self.follow = true;
         }
         self.graph = graph;
@@ -418,6 +580,8 @@ impl GraphState {
             })
             .collect();
         let (topics, points) = radar(&items);
+        (self.radar_slots, self.radar_names) =
+            color_slots(&topics, points.iter().map(|point| point.topic));
         self.radar_topics = topics;
         self.radar_points = points;
         self.radar_items = items;
@@ -467,6 +631,7 @@ impl GraphState {
                 self.labels = on;
                 self.redraw();
             }
+            GraphMessage::Legend(on) => self.legend = on,
             GraphMessage::Pan(delta) => {
                 self.follow = false;
                 self.camera.pan =
@@ -480,7 +645,7 @@ impl GraphState {
             GraphMessage::CanvasSize(size) => {
                 self.canvas_size = size;
                 if self.follow {
-                    self.camera = Camera::fit(self.layout.positions(), size);
+                    self.camera = self.fitted();
                     self.redraw();
                 }
             }
@@ -535,7 +700,7 @@ impl GraphState {
                 for _ in 0..WARMUP_STEPS {
                     self.layout.step();
                 }
-                self.camera = Camera::fit(self.layout.positions(), self.canvas_size);
+                self.camera = self.fitted();
                 self.follow = true;
                 self.redraw();
             }
@@ -623,7 +788,7 @@ pub(crate) struct GraphOptions {
 fn group_color(index: Option<usize>, fallback: Color) -> Color {
     match index {
         Some(i) => {
-            let (r, g, b) = PALETTE[i % PALETTE.len()];
+            let (r, g, b) = PALETTE.get(i).copied().unwrap_or(REST_COLOR);
             Color::from_rgb8(r, g, b)
         }
         None => fallback,
@@ -751,8 +916,8 @@ impl GraphCanvas<'_> {
         );
         let mut drawn = 0;
         for (i, point) in screen.iter().enumerate() {
-            let show =
-                Some(i) == hover || (state.labels && camera.zoom >= 0.8 && drawn < MAX_LABELS);
+            let show = Some(i) == hover
+                || (state.labels && camera.zoom >= LABEL_ZOOM && drawn < MAX_LABELS);
             if !show || !visible.contains(*point) {
                 continue;
             }
@@ -760,13 +925,16 @@ impl GraphCanvas<'_> {
             let r = (state.radii[i] * camera.zoom.sqrt()).max(2.0);
             frame.fill_text(Text {
                 content: state.graph.nodes[i].title.clone(),
-                position: Point::new(point.x + r + 4.0, point.y - 7.0),
+                position: Point::new(
+                    label_left(point.x, r, state.label_widths[i], size.width),
+                    point.y - 7.0,
+                ),
                 color: if Some(i) == hover {
                     self.palette.accent
                 } else {
                     self.palette.text
                 },
-                size: 13.0.into(),
+                size: LABEL_SIZE.into(),
                 ..Text::default()
             });
         }
@@ -814,14 +982,16 @@ impl GraphCanvas<'_> {
                     .with_color(self.palette.line),
             );
             let mid = angle + std::f32::consts::TAU / sectors / 2.0;
+            let width = text_width(topic, iced::Font::default(), LABEL_SIZE);
+            let left = center.x + (radius + 14.0) * mid.cos() - 20.0;
             frame.fill_text(Text {
                 content: topic.clone(),
                 position: Point::new(
-                    center.x + (radius + 14.0) * mid.cos() - 20.0,
+                    left.min(size.width - width).max(0.0),
                     center.y + (radius + 14.0) * mid.sin() - 6.0,
                 ),
-                color: group_color(Some(i), self.palette.text),
-                size: 13.0.into(),
+                color: group_color(state.radar_slots.get(i).copied(), self.palette.text),
+                size: LABEL_SIZE.into(),
                 ..Text::default()
             });
         }
@@ -829,7 +999,10 @@ impl GraphCanvas<'_> {
             let at = Point::new(center.x + radius * point.x, center.y + radius * point.y);
             frame.fill(
                 &Path::circle(at, 5.0),
-                group_color(Some(point.topic), self.palette.node),
+                group_color(
+                    state.radar_slots.get(point.topic).copied(),
+                    self.palette.node,
+                ),
             );
             if state.hover == Some(point.item) {
                 frame.stroke(
@@ -838,11 +1011,13 @@ impl GraphCanvas<'_> {
                         .with_width(2.0)
                         .with_color(self.palette.accent),
                 );
+                let title = &state.radar_items[point.item].title;
+                let width = text_width(title, iced::Font::default(), LABEL_SIZE);
                 frame.fill_text(Text {
-                    content: state.radar_items[point.item].title.clone(),
-                    position: Point::new(at.x + 10.0, at.y - 7.0),
+                    content: title.clone(),
+                    position: Point::new(label_left(at.x, 6.0, width, size.width), at.y - 7.0),
                     color: self.palette.accent,
-                    size: 13.0.into(),
+                    size: LABEL_SIZE.into(),
                     ..Text::default()
                 });
             }
@@ -996,6 +1171,11 @@ impl canvas::Program<Message> for GraphCanvas<'_> {
     }
 }
 
+/// Lišta grafu: přepínače a filtr.
+pub(super) fn controls_id() -> iced::widget::Id {
+    iced::widget::Id::new("graph-controls")
+}
+
 impl Samar {
     /// Otevře tab s grafem a načte data z indexu.
     pub(super) fn open_graph_view(&mut self) {
@@ -1122,6 +1302,65 @@ impl Samar {
         .into()
     }
 
+    /// Odkaz v liště grafu v kruhu fokusu.
+    fn graph_link<'a>(&self, label: &str, active: bool, message: Message) -> Element<'a, Message> {
+        self.bare_stop(
+            stop_id("graph", label),
+            self.small_link(label, active, message.clone()),
+        )
+        .on_activate(Some(message))
+        .untracked()
+        .into()
+    }
+
+    /// Tab v grafu chodí mezi poli filtru a tlačítky nad ním.
+    pub(super) fn graph_key(
+        &self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Option<iced::Task<Message>> {
+        use iced::keyboard::{Key, key::Named};
+        let shown = self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.tabs().active_path() == Some(GRAPH_VIEW));
+        let tab = matches!(key, Key::Named(Named::Tab)) && super::focus_ring::plain(modifiers);
+        (shown && tab && !self.overlay_open() && self.settings.is_none()).then(|| {
+            iced::advanced::widget::operate(super::focus_ring::DialogFocus::step_in(
+                controls_id(),
+                modifiers.shift(),
+            ))
+        })
+    }
+
+    /// Legenda barev uzlů: řádek pod ovládáním, graf tím jen trochu zmenší.
+    fn graph_legend(&self) -> Element<'_, Message> {
+        let colors = &self.theme.colors;
+        let groups = self.graph.legend_groups();
+        if groups.is_empty() {
+            return self.label("Graf nemá žádné skupiny.", colors.muted);
+        }
+        let mut legend = row![].spacing(12).align_y(iced::Alignment::Center);
+        for (name, group) in groups {
+            let color = group_color(group, style::color(colors.fg));
+            let dot =
+                container(Space::new().width(10).height(10)).style(move |_| container::Style {
+                    background: Some(color.into()),
+                    border: iced::Border {
+                        radius: 5.0.into(),
+                        ..iced::Border::default()
+                    },
+                    ..container::Style::default()
+                });
+            legend = legend.push(
+                row![dot, self.label(name, colors.fg)]
+                    .spacing(5)
+                    .align_y(iced::Alignment::Center),
+            );
+        }
+        legend.wrap().vertical_spacing(4.0).into()
+    }
+
     pub(crate) fn graph_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         if !self.module_on(super::modules::GRAPH) {
@@ -1137,7 +1376,7 @@ impl Samar {
             ("Lokální", Mode::Local),
             ("Radar", Mode::Radar),
         ] {
-            modes = modes.push(self.small_link(
+            modes = modes.push(self.graph_link(
                 label,
                 state.mode == mode,
                 msg(GraphMessage::Mode(mode)),
@@ -1151,7 +1390,7 @@ impl Samar {
             ("složka", GroupBy::Folder),
             ("žádné", GroupBy::None),
         ] {
-            groups = groups.push(self.small_link(
+            groups = groups.push(self.graph_link(
                 label,
                 state.group_by == group,
                 msg(GraphMessage::Group(group)),
@@ -1159,6 +1398,7 @@ impl Samar {
         }
         let input = |placeholder: &str, value: &str, on: fn(String) -> GraphMessage| {
             text_input(placeholder, value)
+                .style(style::input(&self.theme))
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
                 .padding([3, 6])
@@ -1183,16 +1423,21 @@ impl Samar {
                     .push(input("Tag", &state.filter.tag, GraphMessage::Tag))
                     .push(input("Název", &state.filter.text, GraphMessage::Text))
                     .push(
-                        checkbox(state.filter.orphans)
-                            .label("Bez odkazů")
-                            .on_toggle(|on| Message::Graph(GraphMessage::Orphans(on)))
-                            .text_size(self.theme.font.size),
+                        self.bare_stop(
+                            stop_id("graph", "orphans"),
+                            checkbox(state.filter.orphans)
+                                .label("Bez odkazů")
+                                .on_toggle(|on| Message::Graph(GraphMessage::Orphans(on)))
+                                .text_size(self.theme.font.size),
+                        )
+                        .on_activate(Some(msg(GraphMessage::Orphans(!state.filter.orphans))))
+                        .untracked(),
                     );
             }
             Mode::Local => {
                 controls = controls.push(self.label("Hloubka:", colors.muted));
                 for depth in 1..=4 {
-                    controls = controls.push(self.small_link(
+                    controls = controls.push(self.graph_link(
                         &depth.to_string(),
                         state.depth == depth,
                         msg(GraphMessage::Depth(depth)),
@@ -1215,18 +1460,30 @@ impl Samar {
             }
         }
         controls = controls
-            .push(self.small_link(
+            .push(self.graph_link(
                 "Popisky",
                 state.labels,
                 msg(GraphMessage::Labels(!state.labels)),
             ))
-            .push(self.small_link("Vycentrovat", false, msg(GraphMessage::Reset)))
-            .push(self.small_link("Obnovit", false, msg(GraphMessage::Refresh)));
+            .push(self.graph_link(
+                "Legenda",
+                state.legend,
+                msg(GraphMessage::Legend(!state.legend)),
+            ))
+            .push(self.graph_link("Vycentrovat", false, msg(GraphMessage::Reset)))
+            .push(self.graph_link("Obnovit", false, msg(GraphMessage::Refresh)));
         let (nodes, edges) = state.counts();
         let status = if state.mode == Mode::Radar {
-            format!("{nodes} poznámek na radaru")
+            format!(
+                "{} na radaru",
+                plural(nodes, "poznámka", "poznámky", "poznámek")
+            )
         } else {
-            format!("{nodes} poznámek, {edges} odkazů")
+            format!(
+                "{}, {}",
+                plural(nodes, "poznámka", "poznámky", "poznámek"),
+                plural(edges, "odkaz", "odkazy", "odkazů")
+            )
         };
         let body: Element<'_, Message> = if !state.ready() {
             self.label("Načítám graf…", colors.muted)
@@ -1243,11 +1500,18 @@ impl Samar {
         // V úzkém panelu se lišty zalomí po celých prvcích, ne uprostřed popisku.
         container(
             column![
-                header.wrap().vertical_spacing(4.0),
-                controls.wrap().vertical_spacing(4.0),
-                body,
-                self.label(status, colors.muted)
+                container(
+                    column![
+                        header.wrap().vertical_spacing(4.0),
+                        controls.wrap().vertical_spacing(4.0),
+                    ]
+                    .spacing(8),
+                )
+                .id(controls_id()),
             ]
+            .push(state.legend.then(|| self.graph_legend()))
+            .push(body)
+            .push(self.label(status, colors.muted))
             .spacing(8),
         )
         .padding(12)
@@ -1403,7 +1667,7 @@ mod tests {
         state.update(GraphMessage::CanvasSize(size));
         state.layout.wake();
         state.tick();
-        assert_eq!(state.camera, Camera::fit(state.layout.positions(), size));
+        assert_eq!(state.camera, state.fitted());
         state.update(GraphMessage::Pan(Vector::new(5.0, 0.0)));
         let moved = state.camera;
         state.layout.wake();
@@ -1411,7 +1675,57 @@ mod tests {
         assert_eq!(state.camera, moved);
         state.update(GraphMessage::Reset);
         state.tick();
-        assert_eq!(state.camera, Camera::fit(state.layout.positions(), size));
+        assert_eq!(state.camera, state.fitted());
+    }
+
+    #[test]
+    fn labels_at_the_edge_stay_inside_the_canvas() {
+        // Vpravo je místo, u kraje se popisek překlopí vlevo, mimo plátno zůstane, kde byl.
+        assert_eq!(label_left(100.0, 5.0, 80.0, 400.0), 109.0);
+        assert_eq!(label_left(380.0, 5.0, 80.0, 400.0), 291.0);
+        assert_eq!(label_left(500.0, 5.0, 80.0, 400.0), 509.0);
+        assert_eq!(label_left(60.0, 5.0, 90.0, 100.0), 10.0);
+
+        // Vycentrovaný graf má celé i popisky.
+        let mut state = GraphState::default();
+        state.set_pages(vec![
+            page("A.md", &[], &[]),
+            page("Hodně dlouhý název poznámky na kraji grafu.md", &[], &[]),
+        ]);
+        state.set_links(vec![(
+            "A.md".into(),
+            "Hodně dlouhý název poznámky na kraji grafu.md".into(),
+        )]);
+        let size = Size::new(700.0, 500.0);
+        state.update(GraphMessage::CanvasSize(size));
+        let camera = state.camera;
+        assert!(camera.zoom >= LABEL_ZOOM);
+        for (index, point) in state.layout.positions().iter().enumerate() {
+            let at = camera.to_screen(*point, size);
+            let r = state.radii[index] * camera.zoom.sqrt();
+            let right = at.x + r + LABEL_GAP + state.label_widths[index];
+            assert!(at.x - r >= 0.0 && right <= size.width, "{at:?} {right}");
+            assert!((0.0..=size.height).contains(&at.y));
+        }
+    }
+
+    #[test]
+    fn the_legend_names_every_colour_in_the_graph() {
+        let mut state = loaded();
+        let names = |state: &GraphState| -> Vec<(String, Option<usize>)> { state.legend_groups() };
+        assert_eq!(
+            names(&state),
+            [
+                ("nápad".to_owned(), Some(0)),
+                ("projekt".to_owned(), Some(1)),
+                ("bez tagu".to_owned(), None),
+            ]
+        );
+        state.update(GraphMessage::Group(GroupBy::None));
+        assert_eq!(names(&state), [("poznámky".to_owned(), None)]);
+        assert!(!state.legend);
+        state.update(GraphMessage::Legend(true));
+        assert!(state.legend);
     }
 
     #[test]

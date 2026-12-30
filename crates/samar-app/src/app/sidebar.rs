@@ -80,6 +80,65 @@ pub(crate) fn ellipsize(content: &str, font: iced::Font, size: f32, max: f32) ->
     format!("{}…", kept.trim_end())
 }
 
+/// Text zkrácený uprostřed, aby byl nejvýš `max` bodů široký: u cesty zůstane začátek i konec.
+pub(crate) fn ellipsize_middle(content: &str, font: iced::Font, size: f32, max: f32) -> String {
+    if text_width(content, font, size) <= max {
+        return content.to_owned();
+    }
+    let chars: Vec<char> = content.chars().collect();
+    // Konec cesty (název složky nebo poznámky) dostane o něco víc místa než začátek.
+    let kept = |count: usize| {
+        let start = count * 2 / 5;
+        let head: String = chars[..start].iter().collect();
+        let tail: String = chars[chars.len() - (count - start)..].iter().collect();
+        format!("{}…{}", head.trim_end(), tail.trim_start())
+    };
+    let (mut low, mut high) = (0, chars.len().saturating_sub(1));
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if text_width(&kept(mid), font, size) <= max {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    kept(low)
+}
+
+/// Popisky řádků nabídky zkrácené uprostřed na šířku `max`. Dva různé řádky nevypadají stejně:
+/// liší-li se jen v tom, co by zkrácení schovalo, začnou až místem, kde se rozcházejí.
+pub(crate) fn ellipsize_rows(
+    labels: &[String],
+    font: iced::Font,
+    size: f32,
+    max: f32,
+) -> Vec<String> {
+    let short: Vec<String> = labels
+        .iter()
+        .map(|label| ellipsize_middle(label, font, size, max))
+        .collect();
+    let shared = |a: &str, b: &str| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let twin = labels
+                .iter()
+                .enumerate()
+                .filter(|(other, text)| short[*other] == short[index] && *text != label)
+                .map(|(_, text)| shared(label, text))
+                .min();
+            match twin {
+                Some(same) => {
+                    let rest: String = label.chars().skip(same.saturating_sub(3)).collect();
+                    ellipsize(&format!("…{rest}"), font, size, max)
+                }
+                None => short[index].clone(),
+            }
+        })
+        .collect()
+}
+
 /// Šířka patičky, do které se vejde „Koš“ i celý odkaz na složku vaultu: ikona, mezera
 /// a text řádku Koš s okraji, mezera, odkaz (písmo o 1 menší) s okraji a malá rezerva.
 fn footer_full_width(font: iced::Font, size: f32) -> f32 {
@@ -518,7 +577,10 @@ impl Samar {
                     .size(small)
                     .color(style::color(self.theme.colors.muted))
                     .wrapping(text::Wrapping::None),
-                format!("Soubory: {count} poznámek"),
+                format!(
+                    "Soubory: {}",
+                    super::bars::plural(count, "poznámka", "poznámky", "poznámek")
+                ),
             )
         };
         row![

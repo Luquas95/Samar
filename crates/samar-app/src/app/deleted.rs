@@ -1,13 +1,13 @@
-//! Pohled „Smazané a historie“ (#225): koš vaultu (systémový i `.samar/trash`), historie
+//! Pohled „Koš“ (smazané položky a historie verzí) (#225): koš vaultu (systémový i `.samar/trash`), historie
 //! smazaných poznámek a verze poslední otevřené poznámky. Položky jde obnovit, smazat natrvalo
 //! a u verzí ukázat rozdíl.
 
-use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 use samar_core::deleted::Trashed;
 use samar_core::history::{DiffLine, DiffRow, NoteHistory, Snapshot};
 
-use super::{Message, Samar};
+use super::{Message, Prompt, Samar};
 use crate::art::Fit;
 use crate::style;
 use samar_theme::ArtSlot;
@@ -15,6 +15,9 @@ use samar_theme::ArtSlot;
 /// Jak dlouho pohled čeká na koš systému (UX-51): výpis prochází všechny připojené disky
 /// a nedostupný síťový disk by jinak zastavil okno.
 const SYSTEM_TRASH_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Odstup nevratné akce od vratných vedle ní.
+const PURGE_GAP: f32 = 24.0;
 
 /// Stav pohledu.
 #[derive(Debug, Default)]
@@ -26,8 +29,6 @@ pub(crate) struct DeletedState {
     versions: Vec<Snapshot>,
     /// Zobrazený rozdíl.
     diff: Option<DiffView>,
-    /// První klik na „Vysypat“ jen žádá potvrzení.
-    confirm_empty: bool,
     /// Koš systému při posledním načtení neodpověděl včas (nedostupný síťový disk).
     system_unavailable: bool,
 }
@@ -62,12 +63,14 @@ pub(crate) fn deleted_scroll_id() -> iced::widget::Id {
 pub(crate) enum DeletedMessage {
     Refresh,
     Restore(usize),
+    /// Zeptá se na smazání položky koše natrvalo.
     Purge(usize),
+    /// Zeptá se na vysypání koše i historie smazaných poznámek.
     Empty,
-    CancelEmpty,
     /// Rozdíl verze `.1` smazané poznámky `.0` proti předchozí verzi.
     ShowOrphan(usize, usize),
     RestoreOrphan(usize),
+    /// Zeptá se na smazání historie smazané poznámky.
     ForgetOrphan(usize),
     /// Rozdíl verze proti aktuálnímu textu poznámky.
     ShowVersion(usize),
@@ -75,6 +78,70 @@ pub(crate) enum DeletedMessage {
     CloseDiff,
     /// Rozbalí sbalený úsek rozdílu začínající na daném řádku.
     ExpandDiff(usize),
+}
+
+/// Co se po potvrzení dotazu smaže nevratně. Položka se drží cestou a časem smazání, ne
+/// pořadím: seznam se mohl mezitím načíst znovu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Purge {
+    Item {
+        path: String,
+        deleted: Option<jiff::Timestamp>,
+        is_dir: bool,
+    },
+    History {
+        path: String,
+        versions: usize,
+    },
+    All {
+        items: usize,
+        histories: usize,
+    },
+}
+
+impl Purge {
+    /// Otázka, vysvětlení a popisek potvrzení.
+    pub(crate) fn question(&self) -> (String, String, &'static str) {
+        use super::bars::plural;
+        match self {
+            Self::Item { path, is_dir, .. } => (
+                format!("Smazat „{path}“ natrvalo?"),
+                if *is_dir {
+                    "Složka zmizí z koše i se vším, co v ní je. Vrátit to nejde.".to_owned()
+                } else {
+                    "Soubor zmizí z koše. Vrátit to nejde.".to_owned()
+                },
+                "Smazat natrvalo",
+            ),
+            Self::History { path, versions } => (
+                format!("Smazat historii poznámky „{path}“?"),
+                format!(
+                    "Zmizí {} smazané poznámky. Vrátit to nejde.",
+                    plural(
+                        *versions,
+                        "uložená verze",
+                        "uložené verze",
+                        "uložených verzí"
+                    )
+                ),
+                "Smazat historii",
+            ),
+            Self::All { items, histories } => (
+                "Vysypat koš a historii smazaných poznámek?".to_owned(),
+                format!(
+                    "Natrvalo zmizí {} v koši a historie {}. Vrátit to nejde.",
+                    plural(*items, "položka", "položky", "položek"),
+                    plural(
+                        *histories,
+                        "smazané poznámky",
+                        "smazaných poznámek",
+                        "smazaných poznámek"
+                    )
+                ),
+                "Vysypat",
+            ),
+        }
+    }
 }
 
 /// Čas pro popisek (UTC → místní).
@@ -98,8 +165,8 @@ impl Samar {
         self.deleted_refresh();
     }
 
-    /// Po smazání nebo obnově mimo pohled: znovu načte seznam, jen když je tab „Smazané
-    /// a historie“ otevřený (výpis koše systému může trvat).
+    /// Po smazání nebo obnově mimo pohled: znovu načte seznam, jen když je tab „Koš“ otevřený
+    /// (výpis koše systému může trvat).
     pub(super) fn refresh_open_deleted_view(&mut self) {
         let open = self
             .workspace
@@ -124,7 +191,6 @@ impl Samar {
             .as_deref()
             .map(|note| samar_core::history::snapshots(vault, note))
             .unwrap_or_default();
-        state.confirm_empty = false;
     }
 
     /// Cesty položek v koši, jak je pohled ukazuje (pro testy).
@@ -156,32 +222,29 @@ impl Samar {
                 }
                 return;
             }
-            DeletedMessage::CancelEmpty => {
-                state.confirm_empty = false;
-                return;
-            }
             DeletedMessage::Restore(index) => match state.trashed.get(index) {
                 Some(item) => samar_core::deleted::restore(&vault, item).map(|path| {
                     restored = Some(path);
                 }),
                 None => Ok(()),
             },
-            DeletedMessage::Purge(index) => match state.trashed.get(index) {
-                Some(item) => samar_core::deleted::purge(&vault, std::slice::from_ref(item)),
-                None => Ok(()),
-            },
-            DeletedMessage::Empty if !state.confirm_empty => {
-                state.confirm_empty = true;
+            // Nevratné mazání se vždy zeptá; provede ho až `purge_confirmed`.
+            DeletedMessage::Purge(index) => {
+                let what = state.trashed.get(index).map(|item| Purge::Item {
+                    path: item.path.clone(),
+                    deleted: item.deleted,
+                    is_dir: item.is_dir,
+                });
+                self.ask_purge(what);
                 return;
             }
             DeletedMessage::Empty => {
-                let trash = samar_core::deleted::purge(&vault, &state.trashed);
-                let histories = state
-                    .orphans
-                    .iter()
-                    .try_for_each(|h| samar_core::history::forget(&vault, &h.path));
-                state.diff = None;
-                trash.and(histories)
+                let what = Purge::All {
+                    items: state.trashed.len(),
+                    histories: state.orphans.len(),
+                };
+                self.ask_purge(Some(what));
+                return;
             }
             DeletedMessage::ShowOrphan(index, version) => {
                 if let Some(history) = state.orphans.get(index) {
@@ -214,13 +277,14 @@ impl Samar {
                 },
                 None => Ok(()),
             },
-            DeletedMessage::ForgetOrphan(index) => match state.orphans.get(index) {
-                Some(history) => {
-                    state.diff = None;
-                    samar_core::history::forget(&vault, &history.path)
-                }
-                None => Ok(()),
-            },
+            DeletedMessage::ForgetOrphan(index) => {
+                let what = state.orphans.get(index).map(|history| Purge::History {
+                    path: history.path.clone(),
+                    versions: history.versions.len(),
+                });
+                self.ask_purge(what);
+                return;
+            }
             DeletedMessage::ShowVersion(index) => {
                 if let (Some(note), Some(version)) = (&state.note, state.versions.get(index)) {
                     let old = version.read().unwrap_or_default();
@@ -263,7 +327,70 @@ impl Samar {
         }
     }
 
-    /// Obsah tabu „Smazané a historie“.
+    /// Otevře dotaz na nevratné smazání.
+    fn ask_purge(&mut self, what: Option<Purge>) {
+        let Some(what) = what else {
+            return;
+        };
+        self.notice = None;
+        self.prompt = Some(Prompt::ConfirmPurge(what));
+        self.editor.set_suspended(true);
+    }
+
+    /// Potvrzené nevratné smazání z koše nebo historie.
+    pub(super) fn purge_confirmed(&mut self, what: &Purge) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
+        let vault = workspace.vault().clone();
+        let state = &mut self.deleted;
+        let result = match what {
+            Purge::Item { path, deleted, .. } => state
+                .trashed
+                .iter()
+                .find(|item| item.path == *path && item.deleted == *deleted)
+                .map_or(Ok(()), |item| {
+                    samar_core::deleted::purge(&vault, std::slice::from_ref(item))
+                }),
+            Purge::History { path, .. } => {
+                state.diff = None;
+                samar_core::history::forget(&vault, path)
+            }
+            Purge::All { .. } => {
+                let trash = samar_core::deleted::purge(&vault, &state.trashed);
+                let histories = state
+                    .orphans
+                    .iter()
+                    .try_for_each(|h| samar_core::history::forget(&vault, &h.path));
+                state.diff = None;
+                trash.and(histories)
+            }
+        };
+        self.notice = result.err();
+        self.deleted_refresh();
+    }
+
+    /// Odkaz, který maže natrvalo: barva `error` a odstup od vratných akcí vedle.
+    fn purge_link<'a>(&'a self, label: &str, message: DeletedMessage) -> Element<'a, Message> {
+        let theme = self.theme.clone();
+        let link = button(
+            text(label.to_owned())
+                .font(self.ui_font.font)
+                .size(self.theme.font.size),
+        )
+        .padding([2, 0])
+        .on_press(Message::Deleted(message))
+        .style(move |_, status| {
+            let mut look = style::flat_button(&theme, false, status);
+            look.text_color = style::color(theme.colors.error);
+            look
+        });
+        container(link)
+            .padding(iced::Padding::ZERO.left(PURGE_GAP))
+            .into()
+    }
+
+    /// Obsah tabu „Koš“.
     pub(crate) fn deleted_view(&self) -> Element<'_, Message> {
         let colors = &self.theme.colors;
         let state = &self.deleted;
@@ -271,24 +398,15 @@ impl Samar {
         let gap = || Space::new().height(Length::Fixed(14.0));
 
         let mut header = row![
-            self.label("Smazané a historie", colors.accent),
+            self.label("Koš", colors.accent),
+            self.label("a historie verzí", colors.muted),
             Space::new().width(Length::Fixed(16.0)),
             self.small_link("Obnovit seznam", false, msg(DeletedMessage::Refresh)),
         ]
         .spacing(14)
         .align_y(iced::Alignment::Center);
         if !state.trashed.is_empty() || !state.orphans.is_empty() {
-            header = if state.confirm_empty {
-                header
-                    .push(self.label(
-                        "Smazat natrvalo vše v koši i historii smazaných poznámek?",
-                        colors.warning,
-                    ))
-                    .push(self.small_link("Ano, vysypat", true, msg(DeletedMessage::Empty)))
-                    .push(self.small_link("Zpět", false, msg(DeletedMessage::CancelEmpty)))
-            } else {
-                header.push(self.small_link("Vysypat…", false, msg(DeletedMessage::Empty)))
-            };
+            header = header.push(self.purge_link("Vysypat…", DeletedMessage::Empty));
         }
 
         let mut body = column![header].spacing(6);
@@ -326,7 +444,7 @@ impl Samar {
                     self.label(item.path.clone(), colors.fg),
                     self.label(detail.join(" · "), colors.muted),
                     self.small_link("Obnovit", false, msg(DeletedMessage::Restore(index))),
-                    self.small_link("Smazat natrvalo", false, msg(DeletedMessage::Purge(index))),
+                    self.purge_link("Smazat natrvalo…", DeletedMessage::Purge(index)),
                 ]
                 .spacing(14)
                 .align_y(iced::Alignment::Center),
@@ -356,11 +474,7 @@ impl Samar {
                         false,
                         msg(DeletedMessage::RestoreOrphan(index)),
                     ),
-                    self.small_link(
-                        "Smazat historii",
-                        false,
-                        msg(DeletedMessage::ForgetOrphan(index)),
-                    ),
+                    self.purge_link("Smazat historii…", DeletedMessage::ForgetOrphan(index)),
                 ]
                 .spacing(14)
                 .align_y(iced::Alignment::Center),
@@ -482,5 +596,82 @@ impl Samar {
         column![head, container(lines).padding([6, 10])]
             .spacing(6)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::PromptEnter;
+    use crate::app::tests::{app, vault_dir};
+    use iced::keyboard::key::Named;
+    use iced::keyboard::{Key, Modifiers};
+
+    /// Vault s jednou položkou v `.samar/trash` a s historií smazané poznámky.
+    fn open() -> (tempfile::TempDir, Samar) {
+        let dir = vault_dir(&[("a.md", "A"), (".samar/trash/stará.md", "text")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let vault = app.workspace.as_ref().unwrap().vault().clone();
+        samar_core::history::record(
+            &vault,
+            "pryč.md",
+            None,
+            "verze",
+            crate::clock::now(),
+            samar_core::history::HistorySettings::default(),
+        )
+        .unwrap();
+        let _ = app.update(Message::OpenDeletedView);
+        // Koš systému do testu nepatří: položka se bere z koše vaultu.
+        app.deleted.trashed.retain(|item| !item.in_system_trash());
+        assert_eq!(app.deleted.trashed.len(), 1);
+        assert_eq!(app.deleted.orphans.len(), 1);
+        (dir, app)
+    }
+
+    fn enter(app: &mut Samar) {
+        let _ = app.update(Message::KeyPressed {
+            key: Key::Named(Named::Enter),
+            modifiers: Modifiers::empty(),
+            handled: false,
+        });
+    }
+
+    #[test]
+    fn deleting_for_good_asks_with_the_name_and_enter_cancels() {
+        for message in [
+            DeletedMessage::Purge(0),
+            DeletedMessage::ForgetOrphan(0),
+            DeletedMessage::Empty,
+        ] {
+            let (dir, mut app) = open();
+            let trashed = dir.path().join(".samar/trash/stará.md");
+            let _ = app.update(Message::Deleted(message.clone()));
+            assert_eq!(app.prompt_enter(), Some(PromptEnter::Cancel), "{message:?}");
+            enter(&mut app);
+            assert!(app.prompt.is_none(), "{message:?}");
+            assert!(trashed.exists() && app.deleted.orphans.len() == 1);
+        }
+        let (_dir, mut app) = open();
+        let _ = app.update(Message::Deleted(DeletedMessage::Purge(0)));
+        let Some(Prompt::ConfirmPurge(what)) = &app.prompt else {
+            panic!("dotaz není otevřený");
+        };
+        assert_eq!(what.question().0, "Smazat „stará.md“ natrvalo?");
+    }
+
+    #[test]
+    fn a_confirmed_question_deletes_only_what_it_named() {
+        let (dir, mut app) = open();
+        let trashed = dir.path().join(".samar/trash/stará.md");
+        let _ = app.update(Message::Deleted(DeletedMessage::Purge(0)));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(!trashed.exists());
+        assert_eq!(app.deleted.orphans.len(), 1, "historie zůstala");
+        let _ = app.update(Message::Deleted(DeletedMessage::ForgetOrphan(0)));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.deleted.orphans.is_empty());
+        assert!(app.prompt.is_none() && app.notice.is_none());
     }
 }

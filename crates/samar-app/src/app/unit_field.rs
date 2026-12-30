@@ -1,4 +1,4 @@
-//! Číselné pole s jednotkou uvnitř („13 px“). Jednotka není součást textu: kreslí se za číslem,
+//! Číselné pole s jednotkou uvnitř („13 px“), nebo bez ní (prázdná). Jednotka není součást textu: kreslí se za číslem,
 //! jen dokud se do pole nepíše. Číslo je zarovnané k ní, takže stojí v celém sloupci pod sebou
 //! a při psaní se neposune.
 
@@ -6,9 +6,11 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::{self, Operation, Widget};
-use iced::advanced::{Clipboard, Shell};
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::widget::{TextInput, text_input};
-use iced::{Color, Element, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, mouse};
+use iced::{
+    Color, Element, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Vector, mouse,
+};
 
 use super::Message;
 
@@ -82,6 +84,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
         self.field.as_widget().size()
     }
 
+    fn size_hint(&self) -> Size<Length> {
+        self.field.as_widget().size_hint()
+    }
+
     fn layout(
         &mut self,
         tree: &mut widget::Tree,
@@ -102,7 +108,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
     ) {
         if !Self::typing(tree) {
             let shown = format!("{} {}", self.shown, self.unit);
-            operation.text(None, layout.bounds(), &shown);
+            operation.text(None, layout.bounds(), shown.trim_end());
         }
         self.field
             .as_widget_mut()
@@ -168,7 +174,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
             cursor,
             viewport,
         );
-        if Self::typing(tree) {
+        if Self::typing(tree) || self.unit.is_empty() {
             return;
         }
         let bounds = layout.bounds();
@@ -191,6 +197,23 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
             self.color,
             *viewport,
         );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        self.field.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

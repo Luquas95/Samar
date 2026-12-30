@@ -39,6 +39,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for RightPress<'_, Message>
         self.content.as_widget().size()
     }
 
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
     fn layout(
         &mut self,
         tree: &mut Tree,

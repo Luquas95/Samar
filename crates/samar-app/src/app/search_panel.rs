@@ -8,8 +8,9 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, rich_text, row, scrollable, span, text, text_input};
 use iced::{Alignment, Element, Length, Task};
+use samar_core::fold_text;
 use samar_index::SearchHit;
 
 use super::{Area, Message, Samar};
@@ -52,6 +53,8 @@ pub(crate) struct NoteLines {
     pub path: String,
     pub count: usize,
     pub lines: Vec<(usize, String)>,
+    /// Co se v řádcích hledalo (po [`fold_text`]); podle toho se shody zvýrazní.
+    pub needle: String,
 }
 
 /// Výsledek hledání v panelu.
@@ -62,6 +65,7 @@ pub(crate) struct Found {
     pub snippet: String,
     pub count: Option<usize>,
     pub lines: Vec<(usize, String)>,
+    pub needle: String,
 }
 
 /// Stav hledání v panelu.
@@ -73,18 +77,18 @@ pub(crate) struct SideSearch {
     pub found: Vec<Found>,
 }
 
-/// Ukázka řádku kolem první shody `needle` (malými písmeny), nejvýš `SNIPPET_CHARS` znaků.
+/// Ukázka řádku kolem první shody `needle` (po [`fold_text`]), nejvýš `SNIPPET_CHARS` znaků.
 fn snippet(line: &str, needle: &str) -> String {
     let line = line.trim();
     let chars: Vec<char> = line.chars().collect();
     if chars.len() <= SNIPPET_CHARS {
         return line.to_owned();
     }
-    let lower = line.to_lowercase();
-    // Pozice shody ve znacích (malá písmena mají u češtiny stejný počet znaků).
-    let at = lower
+    let folded = fold_text(line);
+    // Pozice shody ve znacích (převod zachová jejich počet).
+    let at = folded
         .find(needle)
-        .map_or(0, |byte| lower[..byte].chars().count());
+        .map_or(0, |byte| folded[..byte].chars().count());
     let start = at.saturating_sub(SNIPPET_CHARS / 3);
     let end = (start + SNIPPET_CHARS).min(chars.len());
     let start = end.saturating_sub(SNIPPET_CHARS);
@@ -98,15 +102,53 @@ fn snippet(line: &str, needle: &str) -> String {
     out
 }
 
-/// Řádky se shodou a jejich počet v textu `text` pro fulltextový dotaz `query`.
+/// Rozdělí ukázku na úseky; `true` = shoda s `needle` (po [`fold_text`]).
+fn match_runs(snippet: &str, needle: &str) -> Vec<(String, bool)> {
+    let chars: Vec<char> = snippet.chars().collect();
+    let folded: Vec<char> = fold_text(snippet).chars().collect();
+    let needle: Vec<char> = needle.chars().collect();
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    let mut plain = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if !needle.is_empty() && folded[at..].starts_with(&needle) {
+            if !plain.is_empty() {
+                runs.push((std::mem::take(&mut plain), false));
+            }
+            runs.push((chars[at..at + needle.len()].iter().collect(), true));
+            at += needle.len();
+        } else {
+            plain.push(chars[at]);
+            at += 1;
+        }
+    }
+    if !plain.is_empty() {
+        runs.push((plain, false));
+    }
+    runs
+}
+
+/// Úryvek z indexu bez prázdných řádků, rozdělený na úseky; `true` = nalezené slovo.
+fn index_runs(snippet: &str) -> Vec<(String, bool)> {
+    let lines: Vec<&str> = snippet
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    super::palette::snippet_runs(&lines.join(" "))
+}
+
+/// Řádky se shodou a jejich počet v textu `text` pro fulltextový dotaz `query`. Porovnává se
+/// jako v indexu, bez ohledu na diakritiku a velikost písmen.
 pub(crate) fn note_lines(path: &str, text: &str, query: &str) -> NoteLines {
     let mut lines = Vec::new();
     let mut count = 0;
-    if let Some(needle) = super::find::find_query(query, text).map(|q| q.to_lowercase())
-        && !needle.is_empty()
-    {
+    let needle = super::find::find_query(query, text)
+        .map(|q| fold_text(&q))
+        .unwrap_or_default();
+    if !needle.is_empty() {
         for (index, line) in text.lines().enumerate() {
-            let hits = line.to_lowercase().matches(needle.as_str()).count();
+            let hits = fold_text(line).matches(needle.as_str()).count();
             if hits == 0 {
                 continue;
             }
@@ -120,6 +162,7 @@ pub(crate) fn note_lines(path: &str, text: &str, query: &str) -> NoteLines {
         path: path.to_owned(),
         count,
         lines,
+        needle,
     }
 }
 
@@ -219,6 +262,7 @@ impl Samar {
                         snippet: hit.snippet.clone(),
                         count: None,
                         lines: Vec::new(),
+                        needle: String::new(),
                     })
                     .collect();
             }
@@ -254,6 +298,7 @@ impl Samar {
             if let Some(found) = search.found.iter_mut().find(|f| f.path == note.path) {
                 found.count = Some(note.count);
                 found.lines = note.lines;
+                found.needle = note.needle;
             }
         }
     }
@@ -341,7 +386,8 @@ impl Samar {
         bold.weight = iced::font::Weight::Semibold;
         let name = found.path.strip_suffix(".md").unwrap_or(&found.path);
         let first = found.lines.first().map_or(0, |line| line.0);
-        let count = found.count.map(|count| {
+        // Shoda jen v názvu nemá v textu co počítat.
+        let count = found.count.filter(|count| *count > 0).map(|count| {
             text(count.to_string())
                 .size(size - 2.0)
                 .color(style::color(c.muted))
@@ -370,43 +416,53 @@ impl Samar {
         // Celá cesta v bublině: název bez složky by stejně pojmenované poznámky nerozlišil.
         let mut note = column![self.with_tip(title, found.path.clone())].spacing(1);
         if found.lines.is_empty() {
-            let snippet = found.snippet.replace(['[', ']'], "");
-            note = note.push(
-                container(
-                    text(snippet)
-                        .font(self.ui_font.font)
-                        .size(size - 1.0)
-                        .color(style::color(c.fg)),
-                )
-                .padding([0, 6]),
-            );
+            let runs = index_runs(&found.snippet);
+            if !runs.is_empty() {
+                note = note.push(container(self.quoted(runs)).padding([0, 6]));
+            }
         }
         for (line, snippet) in &found.lines {
             let theme = self.theme.clone();
-            let row = button(
-                text(snippet.clone())
-                    .font(self.ui_font.font)
-                    .size(size - 1.0)
-                    .color(style::color(c.fg)),
-            )
-            .padding(iced::Padding {
-                top: 2.0,
-                bottom: 2.0,
-                left: 26.0,
-                right: 6.0,
-            })
-            .width(Length::Fill)
-            .on_press(Message::SideSearch(SearchMessage::Open {
-                path: found.path.clone(),
-                line: *line,
-            }))
-            .style(move |_, status| hover_row(&theme, status));
+            let row = button(self.quoted(match_runs(snippet, &found.needle)))
+                .padding(iced::Padding {
+                    top: 2.0,
+                    bottom: 2.0,
+                    left: 26.0,
+                    right: 6.0,
+                })
+                .width(Length::Fill)
+                .on_press(Message::SideSearch(SearchMessage::Open {
+                    path: found.path.clone(),
+                    line: *line,
+                }))
+                .style(move |_, status| hover_row(&theme, status));
             note = note.push(self.with_tip(
                 row,
                 format!("Řádek {} (Enter = první, F3 = další)", line + 1),
             ));
         }
         note.into()
+    }
+
+    /// Ukázka textu se zvýrazněnými shodami.
+    fn quoted<'a>(&self, runs: Vec<(String, bool)>) -> Element<'a, Message> {
+        let c = &self.theme.colors;
+        let mut bold = self.ui_font.font;
+        bold.weight = iced::font::Weight::Semibold;
+        let spans: Vec<text::Span<'a, ()>> = runs
+            .into_iter()
+            .map(|(run, matched)| {
+                if matched {
+                    span(run).font(bold).color(style::color(c.accent))
+                } else {
+                    span(run).color(style::color(c.fg))
+                }
+            })
+            .collect();
+        rich_text(spans)
+            .font(self.ui_font.font)
+            .size(self.theme.font.size - 1.0)
+            .into()
     }
 
     /// Malé tlačítko s ikonou (zavření hledání).
@@ -432,20 +488,12 @@ impl Samar {
 
 /// „3 poznámky“ podle českého skloňování.
 fn notes_count(count: usize) -> String {
-    match count {
-        1 => "1 poznámka".to_owned(),
-        2..=4 => format!("{count} poznámky"),
-        _ => format!("{count} poznámek"),
-    }
+    super::bars::plural(count, "poznámka", "poznámky", "poznámek")
 }
 
 /// „5 shod“ podle českého skloňování.
 fn matches_count(count: usize) -> String {
-    match count {
-        1 => "1 shoda".to_owned(),
-        2..=4 => format!("{count} shody"),
-        _ => format!("{count} shod"),
-    }
+    super::bars::plural(count, "shoda", "shody", "shod")
 }
 
 /// Plochý řádek, při najetí podbarvený barvou výběru.
@@ -474,11 +522,57 @@ mod tests {
         let none = note_lines("a.md", text, "xyz");
         assert_eq!((none.count, none.lines.len()), (0, 0));
         let long = format!("{} hledané {}", "a".repeat(200), "b".repeat(200));
-        let cut = snippet(&long, "hledané");
+        let cut = snippet(&long, &fold_text("hledané"));
         assert!(cut.contains("hledané") && cut.starts_with('…') && cut.ends_with('…'));
         assert!(cut.chars().count() <= SNIPPET_CHARS + 2);
         assert_eq!(notes_count(3), "3 poznámky");
         assert_eq!(matches_count(7), "7 shod");
+    }
+
+    #[test]
+    fn a_query_without_diacritics_counts_marks_and_selects_the_match() {
+        let text = "Nic\n\nPrvní úkol a ÚKOLY\ndalší ukol\n";
+        let found = note_lines("a.md", text, "ukol");
+        assert_eq!(found.count, 3);
+        assert_eq!(found.lines.iter().map(|l| l.0).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            match_runs(&found.lines[0].1, &found.needle),
+            [
+                ("První ".to_owned(), false),
+                ("úkol".to_owned(), true),
+                (" a ".to_owned(), false),
+                ("ÚKOL".to_owned(), true),
+                ("Y".to_owned(), false),
+            ]
+        );
+        assert_eq!(
+            index_runs("první\n\n  \n[úkol]"),
+            [("první ".to_owned(), false), ("úkol".to_owned(), true)]
+        );
+
+        let dir = vault_dir(&[("a.md", text)]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        app.side_search = Some(SideSearch {
+            query: "ukol".into(),
+            ..SideSearch::default()
+        });
+        let _ = app.update(Message::SideSearch(SearchMessage::Open {
+            path: "a.md".into(),
+            line: 2,
+        }));
+        assert_eq!(app.editor.editor().selected_text().as_deref(), Some("úkol"));
+        assert_eq!(
+            app.find.as_ref().map(super::super::find::Find::count),
+            Some(3)
+        );
+        // Nahrazení počítá se stejnými shodami, jaké jsou zvýrazněné.
+        let _ = app.update(Message::ReplacementInput("věc".into()));
+        let _ = app.update(Message::ReplaceAll);
+        assert_eq!(
+            app.editor.editor().text(),
+            "Nic\n\nPrvní věc a věcY\ndalší věc\n"
+        );
     }
 
     #[test]

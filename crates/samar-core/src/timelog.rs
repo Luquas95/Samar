@@ -17,7 +17,7 @@ use std::path::Path;
 
 use jiff::civil::{Date, DateTime};
 
-use crate::date::{add_days, monday};
+use crate::date::{WeekStart, add_days};
 use serde::{Deserialize, Serialize};
 
 use crate::atomic::write_atomic;
@@ -76,10 +76,11 @@ pub struct TaskTime {
     pub seconds: i64,
 }
 
-/// Souhrn týdne: sekundy po dnech (pondělí až neděle) a po úkolech.
+/// Souhrn týdne: sekundy po dnech (od `first`) a po úkolech.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WeekSummary {
-    pub monday: Date,
+    /// První den týdne.
+    pub first: Date,
     pub days: [i64; 7],
     pub tasks: Vec<TaskTime>,
 }
@@ -195,20 +196,20 @@ impl TimeLog {
     }
 
     /// Souhrn týdne, ve kterém leží `day`.
-    pub fn week(&self, day: Date, now: DateTime) -> WeekSummary {
-        let monday = monday(day);
+    pub fn week(&self, day: Date, now: DateTime, start: WeekStart) -> WeekSummary {
+        let first = start.first(day);
         let mut days = [0; 7];
         for (offset, total) in (0..).zip(days.iter_mut()) {
-            let Some(date) = add_days(monday, offset) else {
+            let Some(date) = add_days(first, offset) else {
                 continue;
             };
             *total = self.day(date, now).iter().map(|t| t.seconds).sum();
         }
-        let end = add_days(monday, 7).unwrap_or(monday);
+        let end = add_days(first, 7).unwrap_or(first);
         WeekSummary {
-            monday,
+            first,
             days,
-            tasks: self.tasks_within(day_start(monday), day_start(end), now),
+            tasks: self.tasks_within(day_start(first), day_start(end), now),
         }
     }
 
@@ -295,10 +296,10 @@ mod tests {
         let sunday = Date::new(2026, 11, 15).expect("den");
         let monday = Date::new(2026, 11, 16).expect("den");
         assert_eq!(log.day(sunday, now)[0].seconds, 1800);
-        let week = log.week(sunday, now);
-        assert_eq!(week.monday.to_string(), "2026-11-09");
+        let week = log.week(sunday, now, WeekStart::Monday);
+        assert_eq!(week.first.to_string(), "2026-11-09");
         assert_eq!(week.days[6], 1800);
-        let next = log.week(monday, now);
+        let next = log.week(monday, now, WeekStart::Monday);
         assert_eq!(next.days[0], 1800 + 900);
         assert_eq!(next.tasks.len(), 2);
         assert_eq!(weekday_index(sunday), 6);

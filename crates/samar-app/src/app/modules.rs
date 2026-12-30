@@ -15,6 +15,7 @@
 use samar_core::{Builtin, Manifest, Module, ModuleCtx, ModuleEvent, Registry, Toggle};
 
 use super::Samar;
+use super::settings::Scope;
 
 /// Volby modulů jsou ve sdíleném schématu (`samar-settings`), stejné na Androidu.
 pub(crate) use samar_settings::{
@@ -94,7 +95,7 @@ fn tasks(ctx: &mut ModuleCtx) {
 fn task_views(ctx: &mut ModuleCtx) {
     ctx.command(
         "tasks-view",
-        "Úkoly: seznam, kanban, kalendář a agenda",
+        "Úkoly: seznam, kanban, měsíc a agenda",
         "Ctrl+Alt+U",
     );
 }
@@ -233,6 +234,16 @@ fn highlightr(ctx: &mut ModuleCtx) {
     ctx.command("highlight-3", "Zvýraznit barvou 3", "Ctrl+Alt+3");
     ctx.command("highlight-4", "Zvýraznit barvou 4", "Ctrl+Alt+4");
     ctx.command("highlight-remove", "Odebrat zvýraznění", "Ctrl+Alt+-");
+    ctx.command("text-color-1", "Barva textu: růžová", "");
+    ctx.command("text-color-2", "Barva textu: červená", "");
+    ctx.command("text-color-3", "Barva textu: oranžová", "");
+    ctx.command("text-color-4", "Barva textu: žlutá", "");
+    ctx.command("text-color-5", "Barva textu: zelená", "");
+    ctx.command("text-color-6", "Barva textu: azurová", "");
+    ctx.command("text-color-7", "Barva textu: modrá", "");
+    ctx.command("text-color-8", "Barva textu: fialová", "");
+    ctx.command("text-color-9", "Barva textu: šedá", "");
+    ctx.command("text-color-remove", "Odstranit barvu textu", "");
 }
 
 fn selection_toolbar(_: &mut ModuleCtx) {}
@@ -502,19 +513,18 @@ impl Samar {
         match self.modules.set_enabled(toggle.id, toggle.enable, false) {
             Toggle::Done(changed) => self.modules_changed(&changed),
             Toggle::NeedsConfirmation(dependents) => {
-                self.ask_module_off(toggle.id, dependents, None);
+                self.ask_module_off(toggle.id, dependents, Scope::Vault);
             }
             Toggle::Unknown => {}
         }
     }
 
-    /// Zeptá se na vypnutí modulu `id` i se závislými `dependents`; `vault` = jiný vault zvolený
-    /// v Nastavení, `None` = běžící aplikace.
+    /// Zeptá se na vypnutí modulu `id` i se závislými `dependents` v nastavení `scope`.
     pub(super) fn ask_module_off(
         &mut self,
         id: &'static str,
         dependents: Vec<&'static str>,
-        vault: Option<std::path::PathBuf>,
+        scope: Scope,
     ) {
         let name = |id: &str| {
             self.modules
@@ -525,7 +535,7 @@ impl Samar {
             id,
             name: name(id),
             dependents: dependents.into_iter().map(name).collect(),
-            vault,
+            scope,
         };
         self.prompt = Some(prompt);
         // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
@@ -542,13 +552,16 @@ impl Samar {
 
     /// Zapíše změněné moduly do `config.toml` a promítne je do aplikace.
     fn modules_changed(&mut self, changed: &[&'static str]) {
-        if let Some(workspace) = &self.workspace {
+        if let Some(workspace) = &mut self.workspace {
+            let file = workspace.vault().config_file();
             for id in changed {
                 let on = self.modules.is_enabled(id);
-                if let Err(error) = samar_core::write_module(workspace.vault(), id, on) {
+                let below = &workspace.layers().global;
+                if let Err(error) = samar_core::write_module(&file, id, on, below) {
                     self.notice = Some(error);
                 }
             }
+            workspace.reload_config();
         }
         self.apply_modules();
         // Zapnuté úkoly potřebují data z indexu.
@@ -652,7 +665,7 @@ mod tests {
             id: TASKS,
             name: "Úkoly".into(),
             dependents: vec!["Pohledy na úkoly".into(), "Čas".into()],
-            vault: None,
+            scope: Scope::Vault,
         };
         assert_eq!(app.prompt.as_ref(), Some(&confirm));
         assert!(app.module_on(TASKS) && app.module_on(TASK_VIEWS) && app.module_on(TIME));

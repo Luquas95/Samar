@@ -55,6 +55,14 @@ pub(crate) fn is_foreign_file(target: &str) -> bool {
     !extension.eq_ignore_ascii_case("md") && samar_core::DocumentKind::of(target).is_none()
 }
 
+/// Otevřel by [`open_file`] soubor tohoto druhu?
+pub(crate) fn opens(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|extension| ALLOWED_FILES.contains(&extension.to_ascii_lowercase().as_str()))
+}
+
 /// Otevře soubor ve výchozí aplikaci: jen pasivní druhy (obrázek, kancelář, zvuk…) a nikdy
 /// soubor s právem spuštění.
 pub(crate) fn open_file(path: &Path) -> Result<(), String> {

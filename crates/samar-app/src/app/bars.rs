@@ -76,15 +76,7 @@ fn selection_bar_top(row_above: f32, selection_bottom: f32, viewport_height: f32
     }
 }
 
-/// Český tvar podle počtu: 1 slovo, 2–4 slova, 0 a 5+ slov.
-pub(crate) fn plural(count: usize, one: &str, few: &str, many: &str) -> String {
-    let form = match count {
-        1 => one,
-        2..=4 => few,
-        _ => many,
-    };
-    format!("{count} {form}")
-}
+pub(crate) use samar_core::plural;
 
 impl Samar {
     /// Načte volby lišt z vaultu; neznámé akce a chybné položky ohlásí upozorněním.
@@ -123,6 +115,7 @@ impl Samar {
                 Some(message) => self.update(message),
                 None => Task::none(),
             },
+            ToolbarCommand::Insert(_) if self.text_hidden() => Task::none(),
             ToolbarCommand::Insert(text) => {
                 self.insert_text(&text);
                 self.editor.request_focus();
@@ -152,6 +145,17 @@ impl Samar {
         self.editor.request_focus();
     }
 
+    /// Mění položka lišty text u kurzoru? Na nástěnce se pak neukazuje.
+    fn item_needs_text(&self, item: &ToolbarItem) -> bool {
+        match &item.command {
+            ToolbarCommand::Action(action) => {
+                keys::message(action).is_some_and(|m| self.blocked_by_hidden_text(&m))
+            }
+            ToolbarCommand::Insert(_) => true,
+            ToolbarCommand::Open(_) => false,
+        }
+    }
+
     /// Položky lišty poznámky pro otevřenou poznámku (podle složky).
     pub(super) fn toolbar_items_for_note(&self) -> Vec<(usize, &ToolbarItem)> {
         let relative = self
@@ -162,11 +166,13 @@ impl Samar {
         let Some(relative) = relative else {
             return Vec::new();
         };
+        let hidden = self.text_hidden();
         self.bars
             .items
             .iter()
             .enumerate()
             .filter(|(_, item)| item.applies_to(&relative))
+            .filter(|(_, item)| !hidden || !self.item_needs_text(item))
             .collect()
     }
 
@@ -219,14 +225,16 @@ impl Samar {
         )
     }
 
+    /// Je zapnutá formátovací lišta u výběru? S dotykem ji nahrazuje editační lišta: dotyk na
+    /// plovoucí lištu by vzal i editor pod ní a výběr zrušil.
+    pub(crate) fn formats_at_selection(&self) -> bool {
+        self.bars.selection && !self.touch_ui() && self.module_on(super::modules::SELECTION_TOOLBAR)
+    }
+
     /// Plovoucí formátovací lišta nad výběrem aktivního editoru (jen při psaní, jeden výběr).
     pub(crate) fn selection_toolbar(&self) -> Option<Element<'_, Message>> {
         let editor = self.editor.editor();
-        // S dotykem ji nahrazuje editační lišta: dotyk na plovoucí lištu by vzal i editor
-        // pod ní a výběr zrušil.
-        if !self.bars.selection
-            || self.touch_ui()
-            || !self.module_on(super::modules::SELECTION_TOOLBAR)
+        if !self.formats_at_selection()
             || !self.editor.is_editable()
             || self.editor.is_suspended()
             || editor.has_multiple_cursors()
@@ -355,7 +363,7 @@ impl Samar {
 
 #[cfg(test)]
 mod tests {
-    use super::{SELECTION_BAR_GAP, SELECTION_BAR_HEIGHT, plural, selection_bar_top};
+    use super::{SELECTION_BAR_GAP, SELECTION_BAR_HEIGHT, selection_bar_top};
 
     #[test]
     fn selection_bar_stays_above_the_row_above_or_goes_below() {
@@ -368,14 +376,5 @@ mod tests {
         // Ani u spodního okraje nevyjede z editoru.
         let top = selection_bar_top(5.0, 590.0, 600.0);
         assert!(top + SELECTION_BAR_HEIGHT <= 600.0 + 0.01);
-    }
-
-    #[test]
-    fn czech_plurals() {
-        assert_eq!(plural(0, "slovo", "slova", "slov"), "0 slov");
-        assert_eq!(plural(1, "slovo", "slova", "slov"), "1 slovo");
-        assert_eq!(plural(3, "slovo", "slova", "slov"), "3 slova");
-        assert_eq!(plural(5, "slovo", "slova", "slov"), "5 slov");
-        assert_eq!(plural(22, "znak", "znaky", "znaků"), "22 znaků");
     }
 }

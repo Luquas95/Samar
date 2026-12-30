@@ -1,10 +1,10 @@
-//! Obal, který obsah vykreslí přeložený o vektor a oříznutý na své hranice. Události, rozložení
-//! i stav stromu předává beze změny. Graf jím při tažení posouvá už nakreslenou geometrii, místo
+//! Obal, který obsah vykreslí přeložený o vektor a oříznutý na své hranice. Události, rozložení,
+//! překryvnou vrstvu i stav stromu předává beze změny. Graf jím při tažení posouvá už nakreslenou geometrii, místo
 //! aby ji v každém snímku tesseloval znovu (#138).
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
-use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, renderer};
+use iced::advanced::{Clipboard, Renderer as _, Shell, Widget, overlay, renderer};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
 pub(crate) struct Shifted<'a, Message> {
@@ -40,6 +40,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Shifted<'_, Message> {
 
     fn size(&self) -> Size<Length> {
         self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
     }
 
     fn layout(
@@ -112,6 +116,23 @@ impl<Message> Widget<Message, Theme, Renderer> for Shifted<'_, Message> {
                 content.draw(tree, renderer, theme, style, layout, cursor, viewport);
             });
         });
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.content.as_widget_mut().overlay(
+            tree,
+            layout,
+            renderer,
+            viewport,
+            translation + self.offset,
+        )
     }
 }
 

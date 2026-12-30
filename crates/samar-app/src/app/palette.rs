@@ -211,15 +211,13 @@ impl Command {
             Self::QuickSwitcher => "Otevřít poznámku…",
             Self::Search => "Hledat v poznámkách…",
             Self::Home => "Domů",
-            Self::ToggleBookmark => "Záložka: přidat nebo odebrat u otevřené poznámky",
+            Self::ToggleBookmark => "Přidat nebo odebrat záložku",
             Self::Find => "Hledat v poznámce",
             Self::Replace => "Hledat a nahradit v poznámce",
             Self::ToggleMode => "Přepnout Zdroj a Live Preview",
             Self::ToggleReading => "Přepnout režim čtení",
             Self::ToggleLeftPanel => "Skrýt nebo ukázat levý panel",
-            Self::FocusTree => {
-                "Klávesnice dál: strom, pravý panel, editor (šipky, Enter, F2, Delete, Esc)"
-            }
+            Self::FocusTree => "Přejít do stromu / panelu / editoru",
             Self::ToggleRightPanel => "Skrýt nebo ukázat pravý panel",
             Self::SplitRight => "Rozdělit editor vedle sebe",
             Self::SplitDown => "Rozdělit editor pod sebe",
@@ -248,14 +246,14 @@ impl Command {
             Self::MergeNote => "Poznámka: sloučit do jiné…",
             Self::UndoBulk => "Vrátit poslední hromadnou operaci",
             Self::RebuildIndex => "Sestavit index znovu",
-            Self::DeletedView => "Smazané a historie: koš, obnovení, rozdíl verzí",
+            Self::DeletedView => "Koš: obnovení smazaného a historie verzí",
             Self::ExtractSelection => "Poznámka: extrahovat výběr do nové…",
             Self::MetaEdit => "Vlastnosti: rychlá a hromadná úprava…",
             Self::ImportData => "Import: JSON/CSV do poznámek…",
             Self::DailyNote => "Denní poznámka: dnes",
             Self::WeeklyNote => "Týdenní poznámka: tento týden",
             Self::MonthlyNote => "Měsíční poznámka: tento měsíc",
-            Self::TasksView => "Úkoly: seznam, kanban, kalendář a agenda",
+            Self::TasksView => "Úkoly: seznam, kanban, měsíc a agenda",
             Self::TimeView => "Čas: Pomodoro a měření času",
             Self::GraphView => "Graf: odkazy, lokální graf a radar",
             Self::AgentView => "AI agent: panel",
@@ -275,9 +273,9 @@ impl Command {
         }
     }
 
-    /// Akce, jejíž zkratku (z `Keymap`) paleta ukazuje vedle příkazu.
-    fn action(self) -> Option<&'static str> {
-        Some(match self {
+    /// Akce příkazu: zkratku má v `[keys]` a paleta ji ukazuje vedle něj.
+    fn action(self) -> &'static str {
+        match self {
             Self::QuickSwitcher => "quick-switcher",
             Self::Search => "search",
             Self::Home => "home",
@@ -337,8 +335,10 @@ impl Command {
             Self::About => "about",
             Self::SplitNote => "note-split",
             Self::ReplaceInVault => "vault-replace",
-            _ => return None,
-        })
+            Self::ToggleBookmark => "toggle-bookmark",
+            Self::CycleSort => "cycle-sort",
+            Self::PickVault => "pick-vault",
+        }
     }
 
     fn message(self) -> Message {
@@ -409,11 +409,20 @@ impl Command {
     }
 }
 
+/// Popisek záložky podle toho, co udělá (nabídka stromu i paleta).
+pub(crate) fn bookmark_label(bookmarked: bool) -> &'static str {
+    if bookmarked {
+        "Odebrat záložku"
+    } else {
+        "Přidat záložku"
+    }
+}
+
 /// Popisek příkazu jádra nebo formátování podle akce (pro editor zkratek).
 pub(super) fn command_label(action: &str) -> Option<String> {
     Command::ALL
         .iter()
-        .find(|c| c.action() == Some(action))
+        .find(|c| c.action() == action)
         .map(|c| c.label().to_owned())
         .or_else(|| {
             EDIT_COMMANDS
@@ -561,6 +570,15 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
+    /// Popisky nalezených položek.
+    #[cfg(test)]
+    pub(super) fn labels(&self) -> Vec<String> {
+        self.results
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect()
+    }
+
     /// Kopie pro doběh zavírání (ADR 0057): jen to, co je vidět, bez kandidátů hledání.
     pub(crate) fn ghost(&self) -> Self {
         Self {
@@ -613,9 +631,14 @@ impl Overlay {
             self.selected = 0;
             return;
         }
+        // Přepínače modulů by zahltily každé hledání: jen na vyžádání, nebo v úplném výpisu,
+        // kde jsou díky penalizaci poslední.
+        let modules =
+            self.query.trim().is_empty() || samar_core::fold_text(&self.query).contains("modul");
         let mut found: Vec<(i32, &Entry, Vec<usize>)> = self
             .candidates
             .iter()
+            .filter(|entry| modules || !matches!(entry.target, Target::Module(_)))
             .filter_map(|entry| {
                 fuzzy_match(&self.query, &entry.label).map(|m| {
                     let penalty = if matches!(entry.target, Target::Module(_)) {
@@ -716,7 +739,7 @@ impl Overlay {
 }
 
 /// Rozdělí úryvek z indexu na úseky; úseky v `[hranatých závorkách]` jsou nalezená slova.
-fn snippet_runs(snippet: &str) -> Vec<(String, bool)> {
+pub(super) fn snippet_runs(snippet: &str) -> Vec<(String, bool)> {
     let mut runs = Vec::new();
     let mut rest = snippet.replace('\n', " ");
     while !rest.is_empty() {
@@ -855,6 +878,36 @@ fn note_label(path: &str) -> String {
     path.strip_suffix(".md").unwrap_or(path).to_owned()
 }
 
+/// Umí aplikace soubor otevřít (poznámka, dokument, nebo příloha ve výchozím programu)?
+fn opens(path: &str) -> bool {
+    !crate::system::is_foreign_file(path) || crate::system::opens(path)
+}
+
+/// Popisek souboru v rychlém přepínači: poznámka bez přípony, ostatní soubory s ní.
+fn file_label(path: &str) -> String {
+    if DocumentKind::of(path).is_some() {
+        path.to_owned()
+    } else {
+        note_label(path)
+    }
+}
+
+/// Kolikátým znakem začíná přípona souboru (i dvojitá, `.excalidraw.md`); `None` = není.
+fn extension_start(path: &str) -> Option<usize> {
+    let name_at = path.rfind('/').map_or(0, |slash| slash + 1);
+    let name = path[name_at..].to_lowercase();
+    // Malá písmena můžou mít jinou délku v bajtech, počítá se od konce ve znacích.
+    let extension = [".excalidraw.md", ".drawio.svg"]
+        .into_iter()
+        .find(|double| name.ends_with(double))
+        .map(|double| double.chars().count())
+        .or_else(|| {
+            let dot = name.rfind('.').filter(|dot| *dot > 0)?;
+            Some(name[dot..].chars().count())
+        })?;
+    path.chars().count().checked_sub(extension)
+}
+
 impl Samar {
     /// Výzva v poli překryvného okna; u „Přesunout do…“ i s tím, co se přesouvá.
     fn overlay_placeholder(&self, kind: OverlayKind) -> String {
@@ -905,14 +958,15 @@ impl Samar {
                     return Task::none();
                 };
                 // Pořadí kandidátů je pořadí při stejné shodě: otevřené taby, nedávné, ostatní.
-                let mut open: Vec<&str> =
-                    workspace.tabs().paths().filter(|p| !p.is_empty()).collect();
+                // Pohledy aplikace (Úkoly, Graf…) nejsou soubory, otevírá je paleta příkazů.
+                let file = |path: &str| !path.is_empty() && !crate::workspace::is_view(path);
+                let mut open: Vec<&str> = workspace.tabs().paths().filter(|p| file(p)).collect();
                 for path in workspace.recent() {
-                    if !open.contains(&path.as_str()) {
+                    if file(path) && !open.contains(&path.as_str()) {
                         open.push(path);
                     }
                 }
-                let notes = match workspace.vault().list_notes() {
+                let notes = match workspace.vault().list_files() {
                     Ok(notes) => notes,
                     Err(error) => {
                         self.notice = Some(error.to_string());
@@ -921,9 +975,13 @@ impl Samar {
                 };
                 open.iter()
                     .map(|path| (*path).to_owned())
-                    .chain(notes.into_iter().filter(|n| !open.contains(&n.as_str())))
+                    .chain(
+                        notes
+                            .into_iter()
+                            .filter(|path| opens(path) && !open.contains(&path.as_str())),
+                    )
                     .map(|path| Entry {
-                        label: note_label(&path),
+                        label: file_label(&path),
                         target: Target::Note(path),
                         detail: String::new(),
                         positions: Vec::new(),
@@ -1121,10 +1179,14 @@ impl Samar {
                 .iter()
                 .map(|command| Entry {
                     target: Target::Command(*command),
-                    label: command.label().to_owned(),
-                    detail: command
-                        .action()
-                        .and_then(|action| self.keymap.shortcut(action))
+                    label: match command {
+                        Command::ToggleBookmark => bookmark_label(self.note_bookmarked(None)),
+                        _ => command.label(),
+                    }
+                    .to_owned(),
+                    detail: self
+                        .keymap
+                        .shortcut(command.action())
                         .map(ToString::to_string)
                         .unwrap_or_default(),
                     positions: Vec::new(),
@@ -1182,8 +1244,12 @@ impl Samar {
                         snippet: String::new(),
                     }
                 }))
-                // Příkazy vypnutých modulů v paletě nejsou.
-                .filter(|entry| self.palette_entry_enabled(&entry.target))
+                // Příkazy vypnutých modulů v paletě nejsou, ani úpravy textu, který není vidět.
+                .filter(|entry| {
+                    self.palette_entry_enabled(&entry.target)
+                        && !Self::target_message(&entry.target)
+                            .is_some_and(|message| self.blocked_by_hidden_text(&message))
+                })
                 .chain(
                     self.module_commands()
                         .into_iter()
@@ -1202,10 +1268,22 @@ impl Samar {
         operation::focus(input_id())
     }
 
+    /// Zpráva příkazu palety, který jde poslat rovnou.
+    fn target_message(target: &Target) -> Option<Message> {
+        match target {
+            Target::Command(command) => Some(command.message()),
+            Target::Edit(action) => super::keys::message(action),
+            Target::Format(action) => Some(Message::Format(*action)),
+            Target::Table(action) => Some(Message::Table(*action)),
+            Target::Task(command) => Some(Message::TaskCommand(*command)),
+            _ => None,
+        }
+    }
+
     /// Je položka palety dostupná se zapnutými moduly?
     fn palette_entry_enabled(&self, target: &Target) -> bool {
         match target {
-            Target::Command(command) => command.action().is_none_or(|a| self.action_enabled(a)),
+            Target::Command(command) => self.action_enabled(command.action()),
             Target::Table(action) => action
                 .shortcut_action()
                 .is_none_or(|a| self.action_enabled(a)),
@@ -1438,15 +1516,24 @@ impl Samar {
 
         let mut line = row![piece(if selected { "› " } else { "  " }.to_owned(), base)];
         let chars: Vec<char> = entry.label.chars().collect();
+        // Přípona kresby, plátna nebo přílohy je tlumená; poznámka ji v popisku nemá.
+        let extension = match &entry.target {
+            Target::Note(path) if *path == entry.label => extension_start(path),
+            _ => None,
+        }
+        .unwrap_or(chars.len());
         let mut start = 0;
         while start < chars.len() {
             let matched = entry.positions.contains(&start);
+            let muted = start >= extension;
             let end = (start..chars.len())
-                .find(|i| entry.positions.contains(i) != matched)
+                .find(|i| entry.positions.contains(i) != matched || (*i >= extension) != muted)
                 .unwrap_or(chars.len());
             let run: String = chars[start..end].iter().collect();
             line = line.push(if matched {
                 piece(run, hit).font(font)
+            } else if muted {
+                piece(run, style::color(colors.muted))
             } else {
                 piece(run, base)
             });
@@ -1564,6 +1651,7 @@ impl Samar {
         let panel = container(
             column![
                 text_input(&self.overlay_placeholder(overlay.kind), &overlay.query)
+                    .style(style::input(&self.theme))
                     .id(input_id())
                     .font(self.ui_font.font)
                     .size(size)
@@ -1639,7 +1727,10 @@ fn version_change(version: &str, current: &str) -> String {
         }
         _ => None,
     });
-    let mut summary = format!("obnovení vrátí {restored} a odebere {removed} řádků");
+    let mut summary = format!(
+        "obnovení vrátí {restored} a odebere {}",
+        super::bars::plural(removed, "řádek", "řádky", "řádků")
+    );
     if let Some(first) = first {
         let short: String = first.chars().take(50).collect();
         let more = if short.len() < first.len() { "…" } else { "" };
@@ -1698,7 +1789,7 @@ mod tests {
         assert_eq!(version_change("a\nb", "a\nb"), "stejná jako aktuální text");
         assert_eq!(
             version_change("a\nstarý\n", "a\nnový\npřidaný\n"),
-            "obnovení vrátí 1 a odebere 2 řádků · „starý“"
+            "obnovení vrátí 1 a odebere 2 řádky · „starý“"
         );
     }
 
@@ -1720,6 +1811,48 @@ mod tests {
         overlay.selected = VISIBLE - 1;
         overlay.move_selection(1);
         assert_eq!(overlay.window_start(), 1);
+    }
+
+    #[test]
+    fn the_switcher_offers_drawings_and_attachments_but_no_views() {
+        let dir = crate::app::tests::vault_dir(&[
+            ("Kresby/Mapa sítě.excalidraw.md", "x"),
+            ("Plán.canvas", "{}"),
+            ("foto.png", ""),
+            ("skript.sh", ""),
+            ("poznámka.md", "x"),
+        ]);
+        let mut app = crate::app::tests::app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenDeletedView);
+        let _ = app.update(Message::OpenTasksView);
+        let _ = app.update(Message::OpenOverlay(OverlayKind::Switcher));
+        let labels = app.overlay_labels();
+        for label in [
+            "Kresby/Mapa sítě.excalidraw.md",
+            "Plán.canvas",
+            "foto.png",
+            "poznámka",
+        ] {
+            assert!(labels.iter().any(|l| l == label), "{label}: {labels:?}");
+        }
+        assert_eq!(labels.len(), 4, "pohledy ani skripty ne: {labels:?}");
+
+        // Shoda je první a vybraná, založení poznámky poslední.
+        let _ = app.update(Message::OverlayInput("mapa".into()));
+        let overlay = app.overlay.as_ref().unwrap();
+        assert_eq!(overlay.selected, 0);
+        assert_eq!(targets(overlay), ["Kresby/Mapa sítě.excalidraw.md", "mapa"]);
+        let _ = app.update(Message::OverlayAccept);
+        let tabs = app.workspace.as_ref().unwrap().tabs();
+        assert_eq!(tabs.active_path(), Some("Kresby/Mapa sítě.excalidraw.md"));
+    }
+
+    #[test]
+    fn the_muted_extension_starts_after_the_name() {
+        assert_eq!(extension_start("a/Mapa.excalidraw.md"), Some(6));
+        assert_eq!(extension_start("Plán.canvas"), Some(4));
+        assert_eq!(extension_start("a.b/bez"), None);
     }
 
     #[test]
@@ -1774,9 +1907,14 @@ mod tests {
                 ),
             ],
         );
+        // Bez dotazu jsou přepínače na konci, v hledání jen se slovem „modul“.
+        assert_eq!(targets(&overlay), ["import", "media-import"]);
         overlay.query = "Import médií".into();
         overlay.refresh();
-        assert_eq!(targets(&overlay), ["import", "media-import"]);
+        assert_eq!(targets(&overlay), ["import"]);
+        overlay.query = "MODUL import".into();
+        overlay.refresh();
+        assert_eq!(targets(&overlay), ["media-import"]);
 
         overlay.query = "modul vypnout import".into();
         overlay.refresh();
@@ -1836,6 +1974,38 @@ mod tests {
             let _ = command.message();
         }
     }
+
+    /// Každý příkaz palety, který nepotřebuje nic doplnit, jde přiřadit na zkratku a ta udělá
+    /// totéž co příkaz.
+    #[test]
+    fn every_palette_command_can_have_a_shortcut() {
+        let commands = Command::ALL.map(|c| (Some(c.action()), Target::Command(c)));
+        let edits = EDIT_COMMANDS.map(|(action, _)| (Some(action), Target::Edit(action)));
+        let formats = FORMAT_COMMANDS.map(|f| (f.shortcut_action(), Target::Format(f)));
+        let tables = TableAction::ALL.map(|t| (t.shortcut_action(), Target::Table(t)));
+        let tasks = TaskCommand::ALL.map(|t| (Some(t.shortcut_action()), Target::Task(t)));
+        let all = commands
+            .into_iter()
+            .chain(edits)
+            .chain(formats)
+            .chain(tables)
+            .chain(tasks);
+        let mut seen = std::collections::HashSet::new();
+        for (action, target) in all {
+            let action = action.unwrap_or_else(|| panic!("{target:?} nemá akci"));
+            assert!(seen.insert(action), "akce {action} patří dvěma příkazům");
+            assert!(
+                crate::app::keys::DEFAULTS
+                    .iter()
+                    .any(|(id, _)| *id == action),
+                "{action} není v [keys]"
+            );
+            let own = Samar::target_message(&target).expect("zpráva příkazu");
+            let by_key = crate::app::keys::message(action).expect("zpráva zkratky");
+            assert_eq!(format!("{own:?}"), format!("{by_key:?}"), "{action}");
+        }
+    }
+
     #[test]
     fn folder_browser_lists_visible_folders_and_the_way_up() {
         let dir = tempfile::tempdir().unwrap();

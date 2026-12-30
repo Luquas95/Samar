@@ -369,13 +369,8 @@ impl Samar {
             }
         }
         if !query.hide_count {
-            let total = result.total;
-            let noun = match total {
-                1 => "úkol",
-                2..=4 => "úkoly",
-                _ => "úkolů",
-            };
-            out.push_str(&format!("\n*{total} {noun}*\n"));
+            let total = super::bars::plural(result.total, "úkol", "úkoly", "úkolů");
+            out.push_str(&format!("\n*{total}*\n"));
         }
         out
     }
@@ -547,7 +542,8 @@ fn nodes_markdown(nodes: &[Node]) -> String {
             }
             Node::Heatmap { days, label, .. } => {
                 let total: f64 = days.iter().map(|(_, value)| value).sum();
-                out.push_str(&format!("{label}: {} dní, celkem {total}\n\n", days.len()));
+                let days = super::bars::plural(days.len(), "den", "dny", "dní");
+                out.push_str(&format!("{label}: {days}, celkem {total}\n\n"));
             }
             Node::Chart {
                 title,

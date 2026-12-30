@@ -10,6 +10,8 @@
 //! - **Validace:** neplatná hodnota = varování a platí výchozí.
 //! - **Migrace:** staré klíče se při načtení přepíšou na nové ([`migrate`]).
 
+pub mod list;
+
 use std::fmt::Display;
 use std::fs;
 use std::ops::Range;
@@ -24,9 +26,29 @@ pub enum Kind {
         min: i64,
         max: i64,
     },
+    /// Nula znamená „automaticky“, jinak celé číslo v rozsahu (včetně).
+    AutoInt {
+        min: i64,
+        max: i64,
+    },
     Text,
     /// Jedna z hodnot (`hodnota`, `popisek`).
     Choice(&'static [(&'static str, &'static str)]),
+}
+
+impl Kind {
+    /// Číslo o krok `delta` od `value`, vždy platné; `None` = volba není číslo. Z automatiky (0)
+    /// vede krok nahoru na nejmenší hodnotu a z ní krok dolů zpět na automatiku.
+    pub fn step(self, value: i64, delta: i64) -> Option<i64> {
+        let next = value.saturating_add(delta);
+        match self {
+            Self::Int { min, max } => Some(next.clamp(min, max)),
+            Self::AutoInt { .. } if delta < 0 && value == 0 => Some(0),
+            Self::AutoInt { min, .. } if delta < 0 && value <= min => Some(0),
+            Self::AutoInt { min, max } => Some(next.clamp(min, max)),
+            Self::Bool | Self::Text | Self::Choice(_) => None,
+        }
+    }
 }
 
 /// Hodnota volby.
@@ -80,6 +102,11 @@ impl Setting {
                 .filter(|n| (min..=max).contains(n))
                 .map(Value::Int)
                 .ok_or_else(|| format!("{} (čekám číslo {min}–{max})", invalid())),
+            Kind::AutoInt { min, max } => value
+                .as_integer()
+                .filter(|n| *n == 0 || (min..=max).contains(n))
+                .map(Value::Int)
+                .ok_or_else(|| format!("{} (čekám 0, nebo číslo {min}–{max})", invalid())),
             Kind::Text => value
                 .as_str()
                 .map(|s| Value::Text(s.to_owned()))
@@ -100,7 +127,7 @@ impl Setting {
         let text = text.trim();
         let value = match self.kind {
             Kind::Bool => toml::Value::Boolean(text == "true"),
-            Kind::Int { .. } => toml::Value::Integer(
+            Kind::Int { .. } | Kind::AutoInt { .. } => toml::Value::Integer(
                 text.parse()
                     .map_err(|_| format!("„{text}“ není celé číslo"))?,
             ),
@@ -576,6 +603,25 @@ mod tests {
         assert!(write_block(&file, "toolbar.item", "[[toolbar.item").is_err());
         write_block(&file, "toolbar.item", "").unwrap();
         assert!(!fs::read_to_string(&file).unwrap().contains("toolbar.item"));
+    }
+
+    #[test]
+    fn automatic_numbers_skip_from_zero_to_the_smallest_value() {
+        let kind = Kind::AutoInt {
+            min: 120,
+            max: 1200,
+        };
+        let width = setting("panels.left-width", kind, Value::Int(0));
+        for (text, ok) in [("0", true), ("120", true), ("119", false), ("1201", false)] {
+            assert_eq!(width.parse_input(text).is_ok(), ok, "{text}");
+        }
+        assert_eq!(kind.step(0, 10), Some(120));
+        assert_eq!(kind.step(0, -10), Some(0));
+        assert_eq!(kind.step(120, -10), Some(0));
+        assert_eq!(kind.step(125, -10), Some(120));
+        assert_eq!(kind.step(1195, 10), Some(1200));
+        assert_eq!(Kind::Int { min: 0, max: 8 }.step(0, 1), Some(1));
+        assert_eq!(Kind::Bool.step(0, 1), None);
     }
 
     #[test]

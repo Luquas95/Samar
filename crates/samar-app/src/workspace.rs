@@ -49,7 +49,7 @@ pub const TASKS_VIEW: &str = ":úkoly";
 pub const GRAPH_VIEW: &str = ":graf";
 pub const AGENT_VIEW: &str = ":agent";
 pub const MEDIA_VIEW: &str = ":média";
-/// Pseudo-cesta tabu „Smazané a historie“.
+/// Pseudo-cesta tabu „Koš“.
 pub const DELETED_VIEW: &str = ":smazané";
 
 /// Index znaku na začátku prvního řádku za frontmatterem (a za prázdným řádkem, který ho
@@ -167,6 +167,8 @@ pub struct Workspace {
     /// Rozbalené složky stromu (cesty relativní k vaultu).
     expanded: HashSet<String>,
     sort: SortMode,
+    /// Řazení z nastavení (`tree.*`); tlačítko nad stromem mění jen `sort`.
+    set_sort: (SortMode, bool),
     rows: Vec<TreeEntry>,
     /// Všechny poznámky vaultu z posledního přečtení stromu (filtr stromu, počty ve složkách).
     notes: Vec<String>,
@@ -261,6 +263,15 @@ fn move_legacy_cache(vault: &Vault) {
     let _ = std::fs::remove_dir(&legacy);
 }
 
+/// Řazení stromu z nastavení a zda jsou složky první.
+fn sort_setting(layers: &samar_core::settings::Layers) -> (SortMode, bool) {
+    let [by, descending, folders_first] =
+        samar_settings::tree_settings().map(|setting| layers.value(&setting).0);
+    let on = samar_core::settings::Value::Bool(true);
+    let sort = SortMode::from_setting(&by.as_text(), descending == on);
+    (sort, folders_first == on)
+}
+
 impl Workspace {
     #[cfg(test)]
     pub fn open(path: &Path) -> Result<Self, VaultError> {
@@ -278,6 +289,7 @@ impl Workspace {
             VaultConfig::load_layered(global.as_deref(), &vault);
         let style = TreeStyle::load(&vault);
         let property_types = samar_core::PropertyTypes::load(&vault);
+        let set_sort = sort_setting(&layers);
         let mut workspace = Self {
             last_bulk: None,
             property_types,
@@ -300,7 +312,8 @@ impl Workspace {
             expanded: HashSet::new(),
             modes: BTreeMap::new(),
             edit_modes: BTreeMap::new(),
-            sort: SortMode::default(),
+            sort: set_sort.0,
+            set_sort,
             rows: Vec::new(),
             notes: Vec::new(),
             counts: HashMap::new(),
@@ -331,7 +344,10 @@ impl Workspace {
         // Smazané složky nesmí zůstat v rozbalených, jinak by se po novém vytvoření samy otevřely.
         self.expanded
             .retain(|dir| self.vault.root().join(dir).is_dir());
-        if let Ok(mut rows) = self.vault.tree(&self.expanded, self.sort) {
+        if let Ok(mut rows) = self
+            .vault
+            .tree_with(&self.expanded, self.sort, self.set_sort.1)
+        {
             // Poznámka složky se ve stromu skryje, otevírá ji klik na složku.
             if let Some(notes) = self.config.folder_notes().filter(|notes| notes.hide) {
                 let root = self.vault.root().to_owned();
@@ -604,7 +620,7 @@ impl Workspace {
     pub fn save_before_bulk(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1420,6 +1436,12 @@ impl Workspace {
         self.config = config;
         self.layers = layers;
         self.config_warnings = warnings;
+        let set_sort = sort_setting(&self.layers);
+        if set_sort != self.set_sort {
+            self.set_sort = set_sort;
+            self.sort = set_sort.0;
+            self.refresh_tree();
+        }
     }
 
     /// Znovu načte z disku nastavení vaultu a to, co se drží v paměti vedle něj (záložky, vzhled
@@ -1487,7 +1509,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Otevře tab „Smazané a historie“ (nebo se na něj přepne).
+    /// Otevře tab „Koš“ (nebo se na něj přepne).
     pub fn open_deleted_view(&mut self, editor: &mut EditorState) -> Result<(), String> {
         if let Some(index) = self.tabs.index_of(DELETED_VIEW) {
             return self.activate_tab(index, editor);
@@ -1553,7 +1575,7 @@ impl Workspace {
     fn save_for_switch(&mut self, editor: &EditorState) -> Result<(), String> {
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1768,7 +1790,7 @@ impl Workspace {
         }
         if self.is_dirty(editor) && self.save(editor) == Saved::No {
             return Err(
-                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                     .into(),
             );
         }
@@ -1904,7 +1926,7 @@ impl Workspace {
             None => {
                 if self.is_dirty(editor) && self.save(editor) == Saved::No {
                     return Err(
-                        "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš problém ve stavovém řádku."
+                        "Rozpracovanou poznámku nejde uložit, nejdřív vyřeš konflikt s diskem nebo chybu ukládání."
                             .into(),
                     );
                 }
@@ -1990,15 +2012,33 @@ impl Workspace {
         let Some(note) = self.note.as_mut() else {
             return;
         };
+        // Verze, kterou druhá nahradí, jde do historie vždy, bez ohledu na odstup kopií.
+        let settings = samar_core::history::HistorySettings {
+            interval: std::time::Duration::ZERO,
+            ..self.config.history()
+        };
+        let keep = |vault: &Vault, relative: &str, text: &str| {
+            samar_core::history::record(vault, relative, None, text, crate::clock::now(), settings)
+        };
         match resolution {
-            Resolution::LoadFromDisk => match note.session.reload() {
-                Ok(text) => {
-                    editor.replace_text(&text);
-                    note.saved_revision = editor.editor().revision();
-                    note.problem = None;
+            Resolution::LoadFromDisk => {
+                // Text z editoru, který verze z disku nahradí, zůstane v historii.
+                let mine = editor.editor().text();
+                if let Err(error) = keep(&self.vault, note.relative(), &mine) {
+                    note.problem = Some(Problem::Failed(format!(
+                        "Tvoji verzi nejde uložit do historie, z disku se nic nenačetlo: {error}"
+                    )));
+                    return;
                 }
-                Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
-            },
+                match note.session.reload() {
+                    Ok(text) => {
+                        editor.replace_text(&text);
+                        note.saved_revision = editor.editor().revision();
+                        note.problem = None;
+                    }
+                    Err(error) => note.problem = Some(Problem::Failed(error.to_string())),
+                }
+            }
             Resolution::OverwriteDisk => {
                 // Cizí verze z disku se před přepsáním uloží do historie, ať jde vrátit.
                 let disk = self
@@ -2006,25 +2046,13 @@ impl Workspace {
                     .resolve(note.relative())
                     .ok()
                     .and_then(|path| std::fs::read_to_string(path).ok());
-                if let Some(disk) = disk {
-                    let settings = samar_core::history::HistorySettings {
-                        interval: std::time::Duration::ZERO,
-                        ..self.config.history()
-                    };
-                    let recorded = samar_core::history::record(
-                        &self.vault,
-                        note.relative(),
-                        None,
-                        &disk,
-                        crate::clock::now(),
-                        settings,
-                    );
-                    if let Err(error) = recorded {
-                        note.problem = Some(Problem::Failed(format!(
-                            "Verzi z disku nejde uložit do historie, disk se nepřepsal: {error}"
-                        )));
-                        return;
-                    }
+                if let Some(disk) = disk
+                    && let Err(error) = keep(&self.vault, note.relative(), &disk)
+                {
+                    note.problem = Some(Problem::Failed(format!(
+                        "Verzi z disku nejde uložit do historie, disk se nepřepsal: {error}"
+                    )));
+                    return;
                 }
                 let revision = editor.editor().revision();
                 match note.session.save_overwriting(&editor.editor().text()) {

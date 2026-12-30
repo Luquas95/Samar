@@ -160,29 +160,43 @@ impl Samar {
         let colors = &self.theme.colors;
         let size = self.theme.font.size;
         let font = self.ui_font.font;
-        let toggle = |label: &'static str, on: bool, toggle: Toggle| {
+        let toggle = |label: &'static str, tip: &str, on: bool, toggle: Toggle| {
             let theme = self.theme.clone();
-            button(text(label).font(font).size(size))
+            let message = Message::VaultReplace(VaultReplaceMessage::Toggle(toggle));
+            let face = button(text(label).font(font).size(size))
                 .padding([2, 6])
-                .on_press(Message::VaultReplace(VaultReplaceMessage::Toggle(toggle)))
-                .style(move |_, status| crate::style::flat_button(&theme, on, status))
+                .on_press(message.clone())
+                .style(move |_, status| crate::style::flat_button(&theme, on, status));
+            self.prompt_stop(self.with_tip(face, tip.to_owned()), message)
         };
         let mut body = column![
             self.label("Hledat a nahradit ve vaultu", colors.muted),
             row![
                 text_input("Hledat…", &state.query)
+                    .style(crate::style::input(&self.theme))
                     .id(input_id())
                     .font(font)
                     .size(size)
                     .on_input(|query| Message::VaultReplace(VaultReplaceMessage::Query(query)))
                     .on_submit(Message::PromptSubmit),
-                toggle("Aa", state.options.case_sensitive, Toggle::CaseSensitive),
-                toggle("ab", state.options.whole_word, Toggle::WholeWord),
-                toggle(".*", state.options.regex, Toggle::Regex),
+                toggle(
+                    "Aa",
+                    "Rozlišovat velikost písmen",
+                    state.options.case_sensitive,
+                    Toggle::CaseSensitive
+                ),
+                toggle(
+                    "ab",
+                    "Jen celá slova",
+                    state.options.whole_word,
+                    Toggle::WholeWord
+                ),
+                toggle(".*", "Regulární výraz", state.options.regex, Toggle::Regex),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
             text_input("Nahradit čím…", &state.replacement)
+                .style(crate::style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .on_input(|replacement| {
@@ -200,10 +214,14 @@ impl Samar {
         if let Some(error) = &state.error {
             body = body.push(self.label(error.clone(), colors.error));
         }
-        body = body.push(row![
-            self.link("Náhled…".into(), true, Message::PromptSubmit),
-            self.link("Zrušit".into(), false, Message::PromptCancel),
-        ]);
+        body = body.push(self.prompt_buttons([
+            (
+                "Náhled…",
+                "Spočítat výskyty; nic se zatím nezapíše",
+                Message::PromptSubmit,
+            ),
+            crate::view::CANCEL,
+        ]));
         body.into()
     }
 }

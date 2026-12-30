@@ -35,6 +35,19 @@ const COLOR_NAMES: [&str; 9] = [
     "šedá",
 ];
 
+/// Akce barev textu v `[keys]`, v pořadí [`COLOR_NAMES`].
+pub(crate) const TEXT_COLOR_ACTIONS: [&str; 9] = [
+    "text-color-1",
+    "text-color-2",
+    "text-color-3",
+    "text-color-4",
+    "text-color-5",
+    "text-color-6",
+    "text-color-7",
+    "text-color-8",
+    "text-color-9",
+];
+
 impl FormatAction {
     pub(crate) fn label(self) -> String {
         match self {
@@ -72,6 +85,8 @@ impl FormatAction {
     /// Akce v `[keys]`, jejíž zkratku paleta ukáže vedle příkazu.
     pub(crate) fn shortcut_action(self) -> Option<&'static str> {
         Some(match self {
+            Self::TextColor(index) => TEXT_COLOR_ACTIONS.get(usize::from(index))?,
+            Self::RemoveTextColor => "text-color-remove",
             Self::Highlight(1) => "highlight-1",
             Self::Highlight(2) => "highlight-2",
             Self::Highlight(3) => "highlight-3",

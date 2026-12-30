@@ -49,7 +49,8 @@ impl Samar {
             self.lint_note();
         }
         if self.save() == Saved::No {
-            self.notice = Some("Poznámku nejde uložit, vyřeš problém ve stavovém řádku.".into());
+            self.notice =
+                Some("Poznámku nejde uložit, vyřeš konflikt s diskem nebo chybu ukládání.".into());
         }
     }
 

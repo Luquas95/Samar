@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use iced::widget::{Column, column, container, mouse_area, pick_list, row, text_input};
+use iced::widget::{Column, column, container, mouse_area, row, text_input};
 use iced::{Element, Length, Task};
 
 use super::maintenance::property_value;
@@ -351,6 +351,7 @@ impl Samar {
         };
         let input = |placeholder: &str, value: &str| {
             text_input(placeholder, value)
+                .style(style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .padding([3, 6])
@@ -358,13 +359,9 @@ impl Samar {
         let mut body = column![self.label("Vlastnosti (MetaEdit)", colors.accent)].spacing(8);
         body = body.push(field(
             "Rozsah",
-            pick_list(Scope::ALL, Some(dialog.scope), move |s| {
+            self.form_select("scope", Scope::ALL.to_vec(), dialog.scope, move |s| {
                 msg(MetaEditMessage::Scope(s))
-            })
-            .font(font)
-            .text_size(size)
-            .padding([2, 6])
-            .into(),
+            }),
         ));
         if dialog.scope == Scope::Tag {
             body = body.push(field(
@@ -376,13 +373,12 @@ impl Samar {
         }
         body = body.push(field(
             "Operace",
-            pick_list(Operation::ALL, Some(dialog.operation), move |o| {
-                msg(MetaEditMessage::Operation(o))
-            })
-            .font(font)
-            .text_size(size)
-            .padding([2, 6])
-            .into(),
+            self.form_select(
+                "operation",
+                Operation::ALL.to_vec(),
+                dialog.operation,
+                move |o| msg(MetaEditMessage::Operation(o)),
+            ),
         ));
         body = body.push(field(
             "Klíč",
@@ -395,7 +391,7 @@ impl Samar {
         if !dialog.note_keys.is_empty() {
             let mut keys = row![].spacing(10);
             for (index, (key, _)) in dialog.note_keys.iter().enumerate() {
-                keys = keys.push(self.link_small(
+                keys = keys.push(self.prompt_link(
                     key,
                     *key == dialog.key,
                     msg(MetaEditMessage::PickKey(index)),
@@ -431,13 +427,18 @@ impl Samar {
             ),
             colors.muted,
         ));
-        body = body.push(
-            row![
-                self.link_small("Provést", true, msg(MetaEditMessage::Run)),
-                self.link_small("Zrušit", false, msg(MetaEditMessage::Close)),
-            ]
-            .spacing(16),
-        );
+        body = body.push(self.prompt_buttons([
+            (
+                "Provést",
+                "Změnit vlastnost v poznámkách z rozsahu",
+                msg(MetaEditMessage::Run),
+            ),
+            (
+                "Zrušit",
+                "Zavřít bez změny (Esc)",
+                msg(MetaEditMessage::Close),
+            ),
+        ]));
         self.modal(body, 600.0, msg(MetaEditMessage::Close))
     }
 }

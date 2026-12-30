@@ -11,7 +11,7 @@ use iced::advanced::graphics::text::font_system;
 use iced::widget::image::Handle;
 use iced::{Color, Point, Rectangle, Size};
 use jiff::civil::Date;
-use samar_core::date::{add_days, monday};
+use samar_core::date::add_days;
 use samar_render::map::{LatLon, View, fit};
 use samar_script::{Card, ChartKind, Inline, MapMarker, Node, Series};
 
@@ -786,9 +786,10 @@ impl Layout<'_> {
             .unwrap_or_else(crate::clock::today);
         let step = HEAT_CELL + HEAT_GAP;
         let weeks = ((width / step).floor() as u64).clamp(1, 53);
-        let first_monday = monday(end);
+        let week = self.state.week_start;
+        let last_week = week.first(end);
         let back = i64::try_from((weeks - 1) * 7).unwrap_or(0);
-        let Some(start) = add_days(first_monday, -back) else {
+        let Some(start) = add_days(last_week, -back) else {
             return;
         };
         let max = values
@@ -801,7 +802,7 @@ impl Layout<'_> {
         while date <= end {
             let offset = (date.duration_since(start).as_secs() / 86_400) as u64;
             let column = (offset / 7) as f32;
-            let row = date.weekday().to_monday_zero_offset().unsigned_abs() as f32;
+            let row = week.index(date) as f32;
             let value = values.get(&date).copied().unwrap_or(0.0);
             let paint = if value <= 0.0 {
                 Paint::Tone(Tone::Muted, 0.18)

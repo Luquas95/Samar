@@ -62,6 +62,7 @@ impl Samar {
         fresh.set_mode(self.editor_mode);
         fresh.set_images(self.images.clone());
         fresh.set_preview_delay(self.link_preview);
+        fresh.set_week_start(self.week_start);
         fresh.set_tasks(self.editor.tasks().clone());
         fresh
     }
@@ -93,7 +94,7 @@ impl Samar {
     }
 
     /// Klíč rozložení v `ui-state.toml`: cesta kořene vaultu.
-    fn layout_key(&self) -> Option<String> {
+    pub(super) fn layout_key(&self) -> Option<String> {
         let root = self.workspace.as_ref()?.vault().root();
         Some(root.to_string_lossy().into_owned())
     }

@@ -211,6 +211,67 @@ fn is_apostrophe(c: char) -> bool {
     matches!(c, '\'' | '’')
 }
 
+/// Český název jazyka slovníku; u neznámého kód.
+pub(crate) fn language_name(code: &str) -> String {
+    const NAMES: &[(&str, &str)] = &[
+        ("af", "Afrikánština"),
+        ("ar", "Arabština"),
+        ("be", "Běloruština"),
+        ("bg", "Bulharština"),
+        ("br", "Bretonština"),
+        ("bs", "Bosenština"),
+        ("ca", "Katalánština"),
+        ("cs", "Čeština"),
+        ("cy", "Velština"),
+        ("da", "Dánština"),
+        ("de", "Němčina"),
+        ("el", "Řečtina"),
+        ("en", "Angličtina"),
+        ("eo", "Esperanto"),
+        ("es", "Španělština"),
+        ("et", "Estonština"),
+        ("eu", "Baskičtina"),
+        ("fa", "Perština"),
+        ("fi", "Finština"),
+        ("fr", "Francouzština"),
+        ("ga", "Irština"),
+        ("gl", "Galicijština"),
+        ("he", "Hebrejština"),
+        ("hi", "Hindština"),
+        ("hr", "Chorvatština"),
+        ("hu", "Maďarština"),
+        ("id", "Indonéština"),
+        ("is", "Islandština"),
+        ("it", "Italština"),
+        ("ko", "Korejština"),
+        ("la", "Latina"),
+        ("lt", "Litevština"),
+        ("lv", "Lotyština"),
+        ("mk", "Makedonština"),
+        ("nb", "Norština (bokmål)"),
+        ("nl", "Nizozemština"),
+        ("nn", "Norština (nynorsk)"),
+        ("no", "Norština"),
+        ("pl", "Polština"),
+        ("pt", "Portugalština"),
+        ("ro", "Rumunština"),
+        ("ru", "Ruština"),
+        ("sk", "Slovenština"),
+        ("sl", "Slovinština"),
+        ("sq", "Albánština"),
+        ("sr", "Srbština"),
+        ("sv", "Švédština"),
+        ("tr", "Turečtina"),
+        ("uk", "Ukrajinština"),
+        ("vi", "Vietnamština"),
+    ];
+    let language = code.split(['_', '-']).next().unwrap_or(code).to_lowercase();
+    NAMES
+        .iter()
+        .find(|(known, _)| *known == language)
+        .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned())
+}
+
 /// Jazyky z volby (`cs_CZ, en_US`) oddělené čárkou. Jméno jazyka je i jméno souboru, proto
 /// projdou jen písmena, číslice, `_` a `-`.
 pub(crate) fn dictionaries(setting: &str) -> String {
@@ -263,6 +324,25 @@ fn folders() -> Vec<PathBuf> {
     folders.push(PathBuf::from("/usr/share/hunspell"));
     folders.push(PathBuf::from("/usr/share/myspell/dicts"));
     folders
+}
+
+/// Slovníky, které jsou k dispozici (`cs_CZ`), podle abecedy.
+pub(super) fn available() -> Vec<String> {
+    let mut names: Vec<String> = folders()
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "aff"))
+        .filter(|path| path.with_extension("dic").is_file())
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        // Název s jinými znaky by kontrola nepřijala.
+        .filter(|name| dictionaries(name) == *name)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// Soubor `.aff` slovníku; `.dic` musí ležet vedle něj.
@@ -368,6 +448,69 @@ fn missing(language: &str) -> String {
     )
 }
 
+/// Slova aplikace a běžné výrazy kolem poznámek, která slovníky neznají. Porovnává se bez
+/// ohledu na velikost písmen; osobní slovník je může zakázat hvězdičkou.
+const BUILTIN: &[&str] = &[
+    "alt",
+    "cache",
+    "callout",
+    "calloutu",
+    "callouty",
+    "calloutů",
+    "canvas",
+    "ctrl",
+    "esc",
+    "excalidraw",
+    "frontmatter",
+    "frontmatteru",
+    "kanban",
+    "kanbanu",
+    "linter",
+    "linteru",
+    "markdown",
+    "markdownu",
+    "mermaid",
+    "obsidian",
+    "obsidianu",
+    "pomodoro",
+    "samar",
+    "samaru",
+    "samarem",
+    "shift",
+    "syntaxí",
+    "tab",
+    "tabu",
+    "taby",
+    "tabů",
+    "tag",
+    "tagu",
+    "tagy",
+    "tagů",
+    "vault",
+    "vaultu",
+    "vaultem",
+    "vaulty",
+    "vaultů",
+    "vaultech",
+    "vaultům",
+    "webdav",
+    "wikilink",
+    "wikilinku",
+    "wikilinky",
+    "wikilinků",
+    "yaml",
+];
+
+fn is_builtin(word: &str) -> bool {
+    let mut chars = word.chars();
+    // Samotné velké písmeno je klávesa nebo zkratka („Ctrl+P“), ne překlep.
+    if chars.next().is_some_and(char::is_uppercase) && chars.next().is_none() {
+        return true;
+    }
+    let word = word.to_lowercase();
+    BUILTIN.contains(&word.as_str())
+}
+
 /// Osobní slovník: vlastní slova a slova zakázaná hvězdičkou (`*slovo`, jako v Hunspellu).
 struct Personal {
     words: Option<Dictionary>,
@@ -441,7 +584,7 @@ fn check_in(
                     .map(|step| (language + step) % dictionaries.len())
                     .find(|index| dictionaries[*index].check(word));
                 language = hit.unwrap_or(language);
-                hit.is_some() || personal.knows(word)
+                hit.is_some() || is_builtin(word) || personal.knows(word)
             };
             let word = &line[range.clone()];
             if known(word) {
@@ -852,6 +995,25 @@ mod tests {
             .into_iter()
             .map(|m| m.word)
             .collect()
+    }
+
+    #[test]
+    fn the_welcome_note_and_app_terms_are_not_misspelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let note = samar_core::onboarding::create_vault(&vault)
+            .unwrap()
+            .unwrap();
+        let text = std::fs::read_to_string(vault.join(note)).unwrap();
+        assert_eq!(unknown(&text, "cs_CZ,en_US"), Vec::<String>::new());
+        assert_eq!(unknown(&text, "cs_CZ"), Vec::<String>::new());
+        let terms = "Vault, vaultu, CTRL, Markdown, wikilink";
+        assert_eq!(unknown(terms, "cs_CZ"), Vec::<String>::new());
+        // Osobní slovník smí i vestavěné slovo zakázat.
+        let personal = dir.path().join("slovnik.txt");
+        std::fs::write(&personal, "*vault\n").unwrap();
+        let found = check_in("vault wikilink", "cs_CZ", Some(&personal), &bundled()).unwrap();
+        assert_eq!(found.len(), 1);
     }
 
     #[test]

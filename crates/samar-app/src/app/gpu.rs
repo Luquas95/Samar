@@ -3,13 +3,20 @@
 //! Ovladač Mesa „hasvk“ (Intel Gen7–8: Ivy Bridge, Bay Trail, Haswell, Broadwell, Cherry View)
 //! podporuje Vulkan jen částečně. S MSAA v iced_wgpu na něm zůstávala po zmenšení okna stará
 //! geometrie a ve vrstvě s víc sítěmi se první ztrácela. Bez MSAA se kreslí správně, jen hrany
-//! tvarů nejsou vyhlazené. Proměnná `SAMAR_MSAA=0|1` volbu přebije.
+//! tvarů nejsou vyhlazené. Volba `appearance.antialiasing` to přebije a proměnná
+//! `SAMAR_MSAA=0|1` přebije i ji.
 
-/// Má se zapnout MSAA? Vypne se jen tehdy, když jsou všechny grafiky v systému na hasvk.
-pub(crate) fn msaa() -> bool {
+/// Má se zapnout MSAA? `choice` je hodnota volby `appearance.antialiasing`; s „auto“ se vypne
+/// jen tehdy, když jsou všechny grafiky v systému na hasvk.
+pub(crate) fn msaa(choice: &str) -> bool {
     match std::env::var("SAMAR_MSAA").as_deref() {
         Ok("0") => return false,
         Ok("1") => return true,
+        _ => {}
+    }
+    match choice {
+        "on" => return true,
+        "off" => return false,
         _ => {}
     }
     let gpus = pci_gpus();

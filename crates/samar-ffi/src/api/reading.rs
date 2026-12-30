@@ -256,13 +256,8 @@ impl Expansion<'_> {
             }
         }
         if !query.hide_count {
-            let total = result.total;
-            let noun = match total {
-                1 => "úkol",
-                2..=4 => "úkoly",
-                _ => "úkolů",
-            };
-            let _ = write!(out, "\n*{total} {noun}*\n");
+            let total = samar_core::plural(result.total, "úkol", "úkoly", "úkolů");
+            let _ = write!(out, "\n*{total}*\n");
         }
         Some(out)
     }

@@ -8,9 +8,11 @@ use iced::widget::{Space, button, container, mouse_area, pane_grid, row, text};
 use iced::{Alignment, Element, Length, Task};
 use samar_core::EditorMode;
 
+use super::board::BoardMessage;
+use super::hidden_text::bar_needs_text;
 use super::modules::{EDIT_TOOLBAR, TABLES, TOOLBAR};
 use super::touch_bar::{BarAction, TOUCH_TARGET};
-use super::{Area, EDITOR_RATIO, LEFT_RATIO, Message, Samar};
+use super::{Area, Message, Samar};
 use crate::icons::{self, Icon};
 use crate::style;
 
@@ -19,13 +21,13 @@ const DESKTOP_TARGET: f32 = 28.0;
 
 /// Obsah tlačítka: ikona nebo krátký text (písmeno formátu).
 #[derive(Clone, Copy)]
-enum Face {
+pub(super) enum Face {
     Icon(Icon),
     Text(&'static str),
 }
 
 /// Tlačítka editační lišty: obsah, akce a popis do nápovědy.
-const EDIT_TOOLS: [(Face, BarAction, &str); 10] = [
+pub(super) const EDIT_TOOLS: [(Face, BarAction, &str); 10] = [
     (Face::Icon(Icon::Undo), BarAction::Undo, "Vrátit"),
     (Face::Icon(Icon::Redo), BarAction::Redo, "Znovu"),
     (Face::Text("B"), BarAction::Bold, "Tučně"),
@@ -98,6 +100,7 @@ impl Samar {
             // S animacemi panel nejdřív zajede, zavře se po dojetí (`look`).
             if !self.slide_out(area) {
                 let _ = self.panes.close(pane);
+                self.fit_panels();
             }
             return;
         }
@@ -112,16 +115,15 @@ impl Samar {
         let Some((new, split)) = self.panes.split(pane_grid::Axis::Vertical, editor, area) else {
             return;
         };
-        let target = if area == Area::LeftPanel {
+        if area == Area::LeftPanel {
             // Nový panel vzniká vpravo od editoru; levý se s ním prohodí.
             self.panes.swap(new, editor);
-            LEFT_RATIO
-        } else {
-            EDITOR_RATIO
-        };
+        }
+        let target = self.panel_ratio(area);
         self.panes.resize(split, target);
         let start = self.slide_in(area, target);
         self.panes.resize(split, start);
+        self.fit_panels();
     }
 
     /// Běží vysouvání nebo zasouvání panelu? Další přepnutí počká, až dojede.
@@ -265,14 +267,48 @@ impl Samar {
         .into()
     }
 
-    /// Přepínač režimu editoru: tři segmenty, aktuální zvýrazněný.
-    fn mode_switch(&self) -> Element<'_, Message> {
-        let current = self.editor.mode();
+    /// Přepínač režimu editoru: tři segmenty, aktuální zvýrazněný. Poznámka s nástěnkou má
+    /// místo nich dvojici „Nástěnka / Markdown“.
+    pub(crate) fn mode_switch(&self) -> Element<'_, Message> {
+        let board = self.board_note().is_some();
+        let segments: Vec<(&str, bool, Message, String)> = if board || self.board_as_markdown() {
+            [("Nástěnka", false), ("Markdown", true)]
+                .into_iter()
+                .map(|(label, markdown)| {
+                    (
+                        label,
+                        markdown != board,
+                        Message::Board(BoardMessage::Markdown(markdown)),
+                        super::keys::tip(
+                            &self.keymap,
+                            if markdown {
+                                "Ukázat zdroj nástěnky"
+                            } else {
+                                "Ukázat sloupce s kartami"
+                            },
+                            "toggle-mode",
+                        ),
+                    )
+                })
+                .collect()
+        } else {
+            let current = self.editor.mode();
+            MODES
+                .into_iter()
+                .map(|(mode, label, action)| {
+                    (
+                        label,
+                        mode == current,
+                        Message::Bar(BarAction::Mode(mode)),
+                        super::keys::tip(&self.keymap, &format!("Režim {label}"), action),
+                    )
+                })
+                .collect()
+        };
         let colors = &self.theme.colors;
         let side = self.tool_size();
         let mut switch = row![].spacing(0).align_y(Alignment::Center);
-        for (mode, label, action) in MODES {
-            let active = mode == current;
+        for (label, active, message, tip) in segments {
             let theme = self.theme.clone();
             let face = container(
                 text(label)
@@ -284,16 +320,15 @@ impl Samar {
             .center_y(Length::Fixed(side));
             let segment: Element<'_, Message> = if self.touch_ui() {
                 mouse_area(face.style(move |_| segment_style(&theme, active)))
-                    .on_press(Message::Bar(BarAction::Mode(mode)))
+                    .on_press(message)
                     .into()
             } else {
                 button(face.style(move |_| segment_style(&theme, active)))
                     .padding(0)
-                    .on_press(Message::Bar(BarAction::Mode(mode)))
+                    .on_press(message)
                     .style(|_, _| button::Style::default())
                     .into()
             };
-            let tip = super::keys::tip(&self.keymap, &format!("Režim {label}"), action);
             switch = switch.push(self.with_tip(segment, tip));
         }
         let border = style::color(colors.border);
@@ -373,14 +408,15 @@ impl Samar {
     /// Editační lišta pod taby aktivní skupiny v širokém okně. Stojí pořád na svém místě, aby se
     /// editor pod ní neposouval; když nejde psát do otevřené poznámky (fokus ve
     /// stromu, panelu), jsou tlačítka jen neaktivní (UX-60). Když aktivní tab není poznámka
-    /// (plocha Domů, Úkoly, Graf…), lišta není: formátovat tam nic nejde.
+    /// (plocha Domů, Úkoly, Graf…), lišta není: formátovat tam nic nejde. Na nástěnce zbude jen
+    /// Vrátit a Znovu, text s kurzorem tam není vidět.
     pub(crate) fn edit_toolbar_view(&self) -> Option<Element<'_, Message>> {
         if !self.module_on(EDIT_TOOLBAR)
             || self.workspace.as_ref().is_none_or(|ws| ws.note().is_none())
         {
             return None;
         }
-        let enabled = self.can_edit_from_bar();
+        let enabled = self.text_hidden() || self.can_edit_from_bar();
         let mut bar = row![].spacing(2).align_y(Alignment::Center);
         for (face, action, tip) in self.edit_tools() {
             bar = bar.push(self.tool_button_enabled(face, action, false, tip, enabled));
@@ -390,9 +426,11 @@ impl Samar {
 
     /// Tlačítka editační lišty bez akcí vypnutých modulů (tabulka patří modulu Tabulky).
     fn edit_tools(&self) -> impl Iterator<Item = (Face, BarAction, &'static str)> + '_ {
+        let hidden = self.text_hidden();
         EDIT_TOOLS
             .into_iter()
             .filter(|(_, action, _)| *action != BarAction::Table || self.module_on(TABLES))
+            .filter(move |(_, action, _)| !hidden || !bar_needs_text(*action))
     }
 
     fn toolbar_frame<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {

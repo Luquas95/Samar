@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use crate::error::VaultError;
 use crate::vault::Vault;
 
-/// Řazení položek ve stromu souborů; složky jsou vždy před poznámkami.
+/// Řazení položek ve stromu souborů.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortMode {
     /// Podle názvu A–Z bez ohledu na velikost písmen.
@@ -16,15 +16,36 @@ pub enum SortMode {
     NameDesc,
     /// Naposledy změněné nahoře.
     ModifiedNewest,
+    /// Nejdéle nezměněné nahoře.
+    ModifiedOldest,
+    /// Naposledy vytvořené nahoře.
+    CreatedNewest,
+    /// Nejdřív vytvořené nahoře.
+    CreatedOldest,
 }
 
 impl SortMode {
-    /// Další režim v pořadí, pro tlačítko přepínající řazení.
+    /// Režim podle nastavení: `by` je `name`, `modified` nebo `created`.
+    pub fn from_setting(by: &str, descending: bool) -> Self {
+        match (by, descending) {
+            ("modified", true) => Self::ModifiedNewest,
+            ("modified", false) => Self::ModifiedOldest,
+            ("created", true) => Self::CreatedNewest,
+            ("created", false) => Self::CreatedOldest,
+            (_, true) => Self::NameDesc,
+            (_, false) => Self::NameAsc,
+        }
+    }
+
+    /// Další režim v pořadí, pro tlačítko přepínající řazení. Prochází jen nejběžnější.
     pub fn next(self) -> Self {
         match self {
             Self::NameAsc => Self::NameDesc,
             Self::NameDesc => Self::ModifiedNewest,
-            Self::ModifiedNewest => Self::NameAsc,
+            Self::ModifiedNewest
+            | Self::ModifiedOldest
+            | Self::CreatedNewest
+            | Self::CreatedOldest => Self::NameAsc,
         }
     }
 
@@ -33,6 +54,9 @@ impl SortMode {
             Self::NameAsc => "A–Z",
             Self::NameDesc => "Z–A",
             Self::ModifiedNewest => "nové",
+            Self::ModifiedOldest => "staré",
+            Self::CreatedNewest => "nově založené",
+            Self::CreatedOldest => "dřív založené",
         }
     }
 }
@@ -58,8 +82,19 @@ impl Vault {
         expanded: &HashSet<String>,
         sort: SortMode,
     ) -> Result<Vec<TreeEntry>, VaultError> {
+        self.tree_with(expanded, sort, true)
+    }
+
+    /// [`Vault::tree`], kde složky nemusí být před soubory (`folders_first`).
+    pub fn tree_with(
+        &self,
+        expanded: &HashSet<String>,
+        sort: SortMode,
+        folders_first: bool,
+    ) -> Result<Vec<TreeEntry>, VaultError> {
         let mut rows = Vec::new();
-        collect(self.root(), "", 0, expanded, sort, &mut rows)?;
+        let order = (sort, folders_first);
+        collect(self.root(), "", 0, expanded, order, &mut rows)?;
         Ok(rows)
     }
 }
@@ -68,6 +103,7 @@ struct Item {
     name: String,
     is_dir: bool,
     modified: SystemTime,
+    created: SystemTime,
 }
 
 fn collect(
@@ -75,7 +111,7 @@ fn collect(
     prefix: &str,
     depth: usize,
     expanded: &HashSet<String>,
-    sort: SortMode,
+    (sort, folders_first): (SortMode, bool),
     rows: &mut Vec<TreeEntry>,
 ) -> Result<(), VaultError> {
     let mut items = Vec::new();
@@ -93,24 +129,36 @@ fn collect(
         if name.starts_with('.') || !(is_dir || is_note || is_document) {
             continue;
         }
-        let modified = entry
-            .metadata()
-            .and_then(|m| m.modified())
+        let metadata = entry.metadata().ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|m| m.modified().ok())
             .unwrap_or(SystemTime::UNIX_EPOCH);
+        // Některé souborové systémy datum vytvoření neznají.
+        let created = metadata.and_then(|m| m.created().ok()).unwrap_or(modified);
         items.push(Item {
             name,
             is_dir,
             modified,
+            created,
         });
     }
     items.sort_by(|a, b| {
-        b.is_dir.cmp(&a.is_dir).then_with(|| {
+        let by_kind = if folders_first {
+            b.is_dir.cmp(&a.is_dir)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        by_kind.then_with(|| {
             // Česká abeceda bez ohledu na velikost písmen, stejně na desktopu i na Androidu.
             let by_name = crate::collate::compare_names(&a.name, &b.name);
             match sort {
                 SortMode::NameAsc => by_name,
                 SortMode::NameDesc => by_name.reverse(),
                 SortMode::ModifiedNewest => b.modified.cmp(&a.modified).then(by_name),
+                SortMode::ModifiedOldest => a.modified.cmp(&b.modified).then(by_name),
+                SortMode::CreatedNewest => b.created.cmp(&a.created).then(by_name),
+                SortMode::CreatedOldest => a.created.cmp(&b.created).then(by_name),
             }
         })
     });
@@ -134,7 +182,7 @@ fn collect(
                 &format!("{path}/"),
                 depth + 1,
                 expanded,
-                sort,
+                (sort, folders_first),
                 rows,
             )?;
         }
@@ -147,6 +195,30 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn folders_can_be_sorted_among_notes_and_the_oldest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["B", "D"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let now = SystemTime::now();
+        for (note, age) in [("A.md", 10), ("C.md", 30), ("E.md", 20)] {
+            let file = fs::File::create(dir.path().join(note)).unwrap();
+            file.set_modified(now - Duration::from_secs(age)).unwrap();
+        }
+        let vault = Vault::open(dir.path()).unwrap();
+        let names = |sort, folders_first| -> Vec<String> {
+            let rows = vault
+                .tree_with(&HashSet::new(), sort, folders_first)
+                .unwrap();
+            rows.into_iter().map(|row| row.name).collect()
+        };
+        assert_eq!(names(SortMode::NameAsc, false), ["A", "B", "C", "D", "E"]);
+        assert_eq!(names(SortMode::NameAsc, true), ["B", "D", "A", "C", "E"]);
+        let oldest = SortMode::from_setting("modified", false);
+        assert_eq!(names(oldest, true)[2..], ["C", "E", "A"]);
+    }
 
     fn vault() -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();

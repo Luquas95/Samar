@@ -121,14 +121,8 @@ fn evaluate(source: &str, env: &Env) -> TaskBlock {
         }
     }
     if !query.hide_count {
-        let total = result.total;
-        let noun = match total {
-            1 => "úkol",
-            2..=4 => "úkoly",
-            _ => "úkolů",
-        };
         rows.push(QueryRow::Note {
-            text: format!("{total} {noun}"),
+            text: crate::app::plural(result.total, "úkol", "úkoly", "úkolů"),
             tone: Tone::Muted,
         });
     }

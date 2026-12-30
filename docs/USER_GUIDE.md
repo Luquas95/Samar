@@ -19,7 +19,7 @@ z minula (volba „Obnovit poslední vault“ v Nastavení → Obecné, jen v gl
 smazanými soubory se vynechají. Vault, který už neexistuje, se přeskočí.
 
 Bez otevřeného vaultu ukáže Samar uvítací obrazovku. Akci vybírají šipky nebo `Tab`, `Enter` ji
-spustí, číslice `1`–`4` rovnou:
+spustí, číslice `1`–`4` rovnou (i na české klávesnici bez `Shift` a na numerické):
 
 - **Vytvořit nový vault** založí složku `~/samar` s poznámkou `Vítej.md` (základy a zkratky)
   a otevře ji. Existující složku nepřepíše, jen ji otevře.
@@ -62,17 +62,20 @@ ukáže je jako kód.
   připnuté poznámky, strom s počty poznámek ve složkách, Koš, „Otevřít složku vaultu“ a úplně
   dole Nastavení. Skrytý panel vrátí tlačítko na začátku lišty tabů. Každý prvek má bublinu
   s popisem a zkratkou.
-- **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení), rozdělení
-  editoru a pravý panel.
+- **Lišta tabů:** zpět a vpřed, taby a na konci přepínač režimu (Zdroj / Live / Čtení,
+  u nástěnky Nástěnka / Markdown), rozdělení editoru a pravý panel. Dlouhý název tabu se zkrátí
+  výpustkou, celá cesta je v bublině.
 - **Editační lišta** pod taby: vrátit, znovu, tučně, kurzíva, nadpis, odrážka, úkol, odkaz, kód
   a tabulka. Lišta stojí pořád na svém místě; když nejde psát do poznámky (klávesnice je ve
-  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Obě lišty i plovoucí
+  stromu nebo v panelu, otevřený je pohled), jsou tlačítka jen tlumená a nereagují. Na nástěnce
+  z ní zůstane jen vrátit a znovu. Obě lišty i plovoucí
   lišta nad výběrem jdou vypnout v Nastavení → Lišty a panely.
 - **Panely:** levý `Ctrl+Shift+B`, pravý `Ctrl+Shift+R`; rozdělení vpravo a dolů a zavření panelu
   jsou v liště a v paletě.
 - **Plocha Domů** (ikona Domů, `Ctrl+T`): datum, souhrn dne, hledání, nová poznámka a widgety
   v mřížce 12 sloupců: Denní poznámka („Otevřít a psát“, „Včera“), Úkoly (dnes, týden nebo
-  vlastní filtr, odškrtnutí přímo), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
+  vlastní filtr, odškrtnutí přímo; „dnes“ ukazuje a počítá totéž co Agenda: „2 dnes · 14 po
+  termínu“), Kalendář, Nedávné poznámky, Graf okolí poznámky, Poznámka
   (celá nebo oddíl), Blok (blok kódu z poznámky: mermaid, `tasks`, `base`, `button`, `samar-js`…
   s výsledkem jako v poznámce; klik do výsledku otevře poznámku s blokem), Hledání (pole nebo
   uložený dotaz) a Rychlý zápis (připíše text na konec dnešní denní nebo zvolené poznámky).
@@ -87,53 +90,61 @@ ukáže je jako kód.
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
   pevná složka), určuje Nastavení → Soubory a odkazy. V potvrzovacím dialogu (smazání, hromadná operace)
-  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“.
+  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“. Chyba
+  v zadání (např. „už existuje“) je přímo v dialogu a zmizí s další úpravou.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
   v nápovědě po najetí myší. Chyby systému jsou česky („chybí oprávnění“, „soubor nebo složka
   neexistuje“, „na disku není místo“…); vzácné druhy mají český úvod „systémová chyba:“ a za ním
   text systému.
 - **Kontextové menu** pravým tlačítkem:
-  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, formátování, sbalení sekce,
-    návrhy pravopisu;
+  - v editoru: schránka, „vložit jako prostý text“, vybrat vše, sbalení sekce, návrhy pravopisu;
+    formátování jen s vypnutou plovoucí lištou nad výběrem (jinak je v ní);
   - na odkazu: otevřít, otevřít v novém tabu, kopírovat cíl;
   - na úkolu: upravit a přepnout stav;
   - v tabulce: řádky a sloupce;
   - ve stromu: otevřít v novém tabu, záložka, nová poznámka a složka, přejmenovat, duplikovat,
     přesunout do…, kopírovat cestu, ikona a barva, poznámka složky, ukázat ve správci souborů,
-    smazat.
+    přesunout do koše (nebo smazat natrvalo, podle nastavení mazání).
 
   Menu zavře klik mimo nebo `Esc`.
 - **Posuvník** vpravo v editoru jde táhnout i kliknout do dráhy; při tažení výběru k okraji se roluje.
-- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky, a zapnutí či vypnutí modulů
-  („Modul: zapnout/vypnout …“). **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
+- **Příkazová paleta** `Ctrl+P`: všechny příkazy, i ty bez zkratky. Zapnutí či vypnutí modulů
+  („Modul: zapnout/vypnout …“) nabídne, když dotaz obsahuje slovo „modul“. **Otevřít poznámku** `Ctrl+O`, **hledat v poznámkách**
   `Ctrl+Shift+F` (snese i překlep; otevřený výsledek skočí na shodu a `F3`, `Shift+F3` přejdou
-  na další a předchozí), **nastavení** `Ctrl+,`. Když `Ctrl+O` nic nenajde, nabídne „Vytvořit
-  poznámku „…““.
+  na další a předchozí), **nastavení** `Ctrl+,`. `Ctrl+O` hledá i kresby, plátna, PDF a přílohy,
+  které jde otevřít (s příponou); „Vytvořit poznámku „…““ je vždy poslední řádek.
+- **Hledání v poznámkách** nerozlišuje velikost písmen ani diakritiku: „ukol“ najde i „Úkol“,
+  spočítá ho, v ukázkách řádků zvýrazní a po kliku označí v poznámce.
 - **Taby** (`Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+W`, domovský tab `Ctrl+T`), **zpět a vpřed**
   v historii (`Alt+←`, `Alt+→`, boční tlačítka myši), **druhý panel** (`F6`). Každý tab si pamatuje
   kurzor, rolování a historii úprav.
 - **Režimy editoru:** Live Preview (formátování se ukáže, značky zmizí mimo kurzor) a zdrojový režim,
   přepíná `Ctrl+E`; **režim čtení** `Ctrl+Shift+E`. Výchozí režim podle složky nebo vzoru:
-  `[[editor.rule]]` v `config.toml`, pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
+  Nastavení → Editor → Režim podle složky (`[[editor.rule]]` v `config.toml`), pro jednu poznámku vlastnost `samar-mode` ve frontmatteru.
 - **Hledat v poznámce** `Ctrl+F`, další a předchozí shoda `F3` a `Shift+F3`, **nahradit** `Ctrl+H`
   (i regulárním výrazem, s víceřádkovým výběrem i jen ve výběru). **Nahradit ve vaultu**
   `Ctrl+Shift+H` (i odkaz v hledání v poznámkách): náhled dotčených poznámek, potvrzení a vrácení
   příkazem „Vrátit poslední hromadnou operaci“.
 - Poznámka se ukládá sama (`Ctrl+S` uloží hned); změnu z jiného programu Samar zachytí, a při
-  souběžné úpravě nabídne volbu. Neuložený text z pádu nebo ukončení se nabídne k obnově po
+  souběžné úpravě ukáže nad textem pruh „Nechat moji verzi“ / „Načíst verzi z disku“. Dokud
+  nevybereš, neukládá se; verze, kterou druhá nahradí, zůstane v historii verzí. Tlačítka
+  z klávesnice: `Shift+F6`. Neuložený text z pádu nebo ukončení se nabídne k obnově po
   otevření vaultu (záchranné kopie).
 
 ## Strom souborů a záložky
 
 - Složky nahoře; „Změnit řazení stromu“ (paleta) přepíná A–Z, Z–A a podle změny.
-- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnici dá editoru, takže jde
-  rovnou psát. Klik na složku a příkaz „Klávesnice dál: strom, pravý panel, editor“ dají
-  klávesnici stromu (zkratka `Shift+F6`), řádek s fokusem je orámovaný a strom se k němu odroluje. Šipky
-  nahoru a dolů posouvají výběr, vpravo a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku
-  (`Shift+Enter` v novém tabu), `F2` přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě
-  smazanou položku, `Esc` nebo `Tab` vrátí klávesnici editoru. Dokud má klávesnici strom, žádná
-  klávesa nezmění poznámku.
+- **Klávesnice ve stromu:** klik myší na poznámku ji otevře a klávesnice zůstane ve stromu: řádek
+  s fokusem je orámovaný a kurzor v textu není vidět. Klávesnici stromu dá i příkaz „Přejít do
+  stromu / panelu / editoru“ (zkratka `Shift+F6`), strom se k řádku odroluje. Šipky nahoru a dolů
+  posouvají výběr (`PageUp` a `PageDown` o 10 řádků, `Home` a `End` na začátek a konec), vpravo
+  a vlevo rozbalí a sbalí složku, `Enter` otevře poznámku (`Shift+Enter` v novém tabu), `F2`
+  přejmenuje, `Delete` smaže do koše, `Ctrl+Z` vrátí právě smazanou položku, `Esc` nebo `Tab`
+  vrátí klávesnici editoru.
+- **Psaní po kliku do stromu:** stačí začít psát. První znak i úprava textu (`Backspace`, `Ctrl+B`,
+  `Ctrl+V`, `Ctrl+Z`, když není co vrátit z koše…) přejde do otevřené poznámky a klávesnice s ní.
+  V režimu čtení a v pohledech bez textu zůstane stromu.
 - **Klávesnice v pravém panelu:** další `Shift+F6` ze stromu dá klávesnici pravému panelu
   a třetí ji vrátí editoru (cyklus editor → strom → panel → editor). Položka s fokusem je
   orámovaná. Šipky nahoru a dolů (`Home`, `End`) chodí po zpětných, nepropojených a odchozích
@@ -147,13 +158,15 @@ ukáže je jako kód.
 - **Ikony a barvy** souborů a složek: „Ikona a barva…“ v kontextovém menu (`.samar/tree.toml`).
 - **Poznámky složek** (modul): klik na složku otevře `Složka/Složka.md` (nebo `Složka.md` vedle ní,
   Nastavení → Poznámky a šablony → Poznámky složek); „Poznámka složky“ v menu složky ji založí.
-- **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
+- Po založení nebo otevření poznámky (přepínač, odkaz, paleta) se strom rozbalí a odroluje k ní.
+- **Záložky:** „Přidat záložku“ a „Odebrat záložku“ v paletě (otevřená poznámka) nebo v menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
-- Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí, a vydrží 10 s. Pohled „Koš“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
+- Do koše se maže bez dotazu; Samar se zeptá jen u složky s více položkami nebo se soubory, které strom neukazuje, a vždy u mazání bez koše.
 - Kam se maže, určuje Nastavení → Soubory a odkazy → **Mazání** (`[files] delete-to`):
   - „Koš systému“ (`"trash"`, výchozí): popsáno výše, včetně zálohy v `.samar/trash`;
   - „Koš ve vaultu (.samar/trash)“ (`"vault"`): vždy do vaultu, koš systému se nezkouší. „Zpět“
-    i „Smazané a historie“ fungují stejně;
+    i pohled „Koš“ fungují stejně;
   - „Smazat přímo (koš serveru)“ (`"direct"`): bez koše Samaru a bez „Zpět“. Je pro vault na
     připojené složce cloudu, kde smazaný soubor skončí v koši serveru a obnovuje se tam. Na
     běžném disku je to smazání natrvalo. Historie verzí zůstává. Zapnout jde jen v rozsahu
@@ -214,7 +227,11 @@ ukáže je jako kód.
   a PDF obrázky z buněk tabulky vloží také. Obrázky z internetu (`![](https://…)`) se
   stahují jen se zapnutou globální volbou „Stahovat obrázky z internetu“ a nikdy z místní sítě.
 - **Tagy** `#tag`, `#projekt/podtag` a **vlastnosti** ve frontmatteru (YAML); záložky Osnova,
-  Vlastnosti a Tagy jsou v pravém panelu. V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
+  Vlastnosti a Tagy jsou v pravém panelu. Hodnota vlastnosti se uloží, jakmile pole opustíš;
+  `Tab` jde po vlastnostech a zaškrtávátko přepíná mezerník.
+  `Tab` a `Shift+Tab` ji uloží a přejdou na sousední vlastnost (dokola), `Enter` ji uloží a `Esc`
+  vrátí původní; obojí pak vrátí klávesnici do textu. Neplatná zůstane rozepsaná s chybou u pole,
+  i po zavření a novém spuštění aplikace (drží se ve stavu aplikace, ne ve vaultu). V záložce Tagy „Přejmenovat nebo sloučit #tag…“ přepíše
   tag ve všech poznámkách (s náhledem).
 - **Šablony** a **denní, týdenní a měsíční poznámky**: v paletě příkazů („Šablona: vložit do
   poznámky…“, „Denní poznámka: dnes“…). Kalendář je záložka pravého panelu.
@@ -231,8 +248,10 @@ ukáže je jako kód.
   jsou v kontextovém menu. Čeština a angličtina jsou přibalené a fungují hned, bez dalšího
   programu; jazyky jsou v Nastavení → Psaní a úpravy → Kontrola pravopisu (výchozí `cs_CZ, en_US`). Další jazyk
   přidáš tak, že soubory slovníku ve formátu Hunspellu (např. `de_DE.aff` a `de_DE.dic`) vložíš do
-  `~/.local/share/samar/dictionaries` a jeho jméno připíšeš k jazykům; použijí se i slovníky
-  nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`.
+  `~/.local/share/samar/dictionaries` a v nabídce jazyků ho zaškrtneš (jazyk bez slovníku je označený „slovník chybí“); použijí se i slovníky
+  nainstalované v systému (`/usr/share/hunspell`). Vlastní slova jsou v `.samar/slovnik.txt`;
+  běžné výrazy aplikace („vault“, „wikilink“, „Markdown“…) Samar zná. V režimu čtení se nic
+  nepodtrhává.
   Kontrola běží po otevření a uložení poznámky. Slova se podtrhnou hned, návrhy se u nich
   doplňují postupně (nejvýš k 200 novým slovům při jedné kontrole).
 
@@ -240,14 +259,24 @@ ukáže je jako kód.
 
 Řádky `- [ ] text 📅 2026-12-01 ⏫` jsou úkoly (termín, priorita, opakování, závislosti 🆔/⛔).
 
-- `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit). Odložení
+- `Ctrl+L` přepne stav úkolu, `Ctrl+Shift+T` otevře dialog úkolu (vytvořit nebo upravit): `Tab`
+  a `Shift+Tab` chodí mezi poli a tlačítky, `Enter` uloží, `Esc` zruší. Nahoře jsou Popis,
+  Termín, Priorita a Opakování, ostatní pole pod „Další údaje“ (vyplněná se rozbalí sama).
+  Opakování má předvolby (Každý den, Každé 2 týdny…), „Vlastní…“ bere česky i pravidla pluginu
+  Tasks (`každé 3 dny`, `every 3 days`) a do souboru vždy zapíše tvar pluginu. Odložení
   o den a týden a změna priority jsou v paletě.
-- „Úkoly: seznam, kanban, kalendář a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu.
+- „Úkoly: seznam, kanban, měsíc a agenda“ (`Ctrl+Alt+U`) ukáže úkoly celého vaultu. Seznam,
+  kanban a měsíc filtrují tlačítka Nehotové, Dnes, Po termínu a Vše, „Vlastní dotaz“ ukáže pole
+  pro dotaz v jazyce pluginu Tasks. Termín, který už minul, je barvou chyby s textem „po
+  termínu“. V měsíci se tlačítko měření času ukáže po najetí na úkol. Prázdné sloupce kanbanu
+  jsou úzké; co se nevejde, jde odrolovat lištou dole.
 - Blok ` ```tasks ` v poznámce ukáže výsledek dotazu v jazyce pluginu Tasks (`not done`,
   `due before tomorrow`, `group by`…).
 - „Čas: Pomodoro a měření času“: časovač a měření času u úkolů („Úkol: měřit čas“).
 - **Nástěnka Kanban** (modul): poznámka s `kanban-plugin: basic` ve frontmatteru (formát pluginu
-  Kanban) se ukáže jako nástěnka; karty jde přetahovat, přepínač „Markdown“ ukáže zdroj.
+  Kanban) se ukáže jako nástěnka; karty jde přetahovat, přepínač „Nástěnka / Markdown“ (`Ctrl+E`)
+  ukáže zdroj. Na nástěnce text není vidět, proto na ní nefungují úpravy textu ani `Ctrl+F`;
+  vrátit a znovu ano.
 
 ## Bloky v poznámkách
 
@@ -290,7 +319,8 @@ v uvozovkách původní text interpretu, např. `Interpret hlásí: „Reference
 
 Rozšíření (`.wasm` komponenta) v `.samar/extensions/` přidá vlastní typ bloku. Ukázka je
 v repozitáři v `extensions/samar-slova` (blok ` ```slova `). Oprávnění `read`, `write` a `network`
-se `sha256` souboru se zapisují jen do globálního `config.toml`:
+se `sha256` souboru platí jen z globálního `config.toml`. Zapneš je v Nastavení u modulu Rozšíření
+s „Platí pro: Všechny vaulty“, nebo ručně:
 
 ```toml
 [extensions.samar-slova]
@@ -302,7 +332,9 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
 
 ## Pohledy
 
-- **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority.
+- **Graf** (`Ctrl+Shift+G`): graf odkazů, lokální graf a radar podle témat a priority. `Tab` chodí
+  mezi poli filtru a tlačítky nad grafem. „Legenda“ ukáže, co která barva uzlu znamená;
+  vlastní barvu má osm nejčastějších tagů nebo složek, zbytek je „ostatní“.
 - **Plátno, kresby, diagramy:** soubory `.canvas`, `.excalidraw(.md)` a `.drawio(.svg)` se otevřou
   jako taby; kreslí se nástroji v liště (výběr, obdélník, elipsa, čára, šipka, tužka, text), změny
   se ukládají hned a jdou vrátit. „Nové plátno“ a podobně: paleta příkazů. Karty plátna ukazují
@@ -330,8 +362,8 @@ Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
   nemění vůbec: jejich formát drží plugin Obsidianu.
 - **Historie verzí:** „Historie verzí: obnovit…“. Verze vznikají při ukládání (interval, stáří
   a strop velikosti v Nastavení → Poznámky a šablony → Historie verzí).
-- **Smazané a historie** (paleta): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
-  „Vysypat…“ po potvrzení smaže vše. Smazanou poznámku jde obnovit i z historie verzí a u verzí
+- **Koš** (dole v levém panelu nebo v paletě): co je v koši z tohoto vaultu, jde obnovit nebo smazat natrvalo,
+  „Vysypat…“ smaže vše. Každé mazání natrvalo se nejdřív zeptá a `Enter` ho nepotvrdí. Smazanou poznámku jde obnovit i z historie verzí a u verzí
   poznámky ukázat rozdíl proti aktuálnímu textu. Rozdíl je nahoře v pohledu a ukazuje jen změněné
   řádky se třemi řádky okolí a počtem přidaných (+) a odebraných (−) řádků; nezměněné úseky jsou
   sbalené („… 40 řádků beze změn (rozbalit)“) a klik je rozbalí. Historie jde s poznámkou při přejmenování;
@@ -452,16 +484,22 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   přejdou na první a poslední. `Enter` v hledání otevře první výsledek a přejde na něj. Rozbalovací
   nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky vybírají, `Enter` potvrdí a `Esc` nebo klik
   vedle ji zavře beze změny.
+- **Výběry s hledáním:** složka, poznámka, šablona, písmo a slovníky pravopisu se vybírají z toho, co
+  ve vaultu (nebo v systému) opravdu je. Po otevření nabídky se psaním hledá, bez ohledu na diakritiku;
+  co v ní není, nabídne poslední řádek jako novou hodnotu. Uložená složka nebo poznámka, která
+  neexistuje, zůstane vidět s poznámkou „neexistuje“. U slovníků a vyloučených složek klik položku
+  přidá nebo odebere (✓).
 - **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
   dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
-  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
+  nikdy nepotvrdí: smazání bez koše, smazání z koše a historie, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
   uloženého tokenu, čitelné uložení hesla ani zavření bez uložení.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
   zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
   i s tím, že hodnotu je potřeba opravit nebo zahodit.
-  Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
+  Položka seznamu se uloží, jakmile jsou její pole vyplněná správně; text seznamu jako TOML se ukládá
+  tlačítkem. Neplatná položka i rozepsaný text zůstanou i po přechodu na jinou stránku a při
   zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
-  zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
+  zeptá, co s nimi. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
   a stojí u něj „Ukládám do klíčenky…“. Když je klíčenka nepřevezme (je zamčená nebo není
   dostupná), Samar se zeptá: „Zkusit znovu“ (jen u zamčené), uložit čitelně do globálního
   `config.toml`, nebo „Neukládat“. Bez souhlasu se nikam čitelně nezapíšou. Zavření aplikace na klíčenku počká, druhé zavření už ne.
@@ -474,7 +512,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
   pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
   i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve
-  výsledku, u seznamu (TOML) výsledek otevře jeho místo.
+  výsledku, u seznamu výsledek otevře jeho místo. Seznamy se najdou i podle názvů polí (např. „vzor cesty“).
 - **Moduly:** každý má na stránce skupiny kartu s vypínačem; klik na hlavičku karty rozbalí volby
   modulu. Moduly jde vypnout i v paletě. Vypnutý modul má kartu zašedlou a bez voleb; najde je
   hledání a změna se použije po zapnutí modulu. Vypnutí modulu, na kterém závisí jiný
@@ -486,15 +524,37 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Čí nastavení okno ukazuje a mění, určuje nabídka „Platí pro“ v hlavičce: otevřený vault, další
   známé vaulty (upraví se, aniž by se otevřely, a otevřený vault se nezmění) nebo všechny vaulty.
   Bez otevřeného vaultu jde nastavit všechny vaulty a známé vaulty. S „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
-  „Použít společné“ ji ve vaultu odebere. Vzhled a zapnutí modulů patří vždy vaultu, s „Všechny vaulty“ se jen ukazují. Volby, které
-  spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
+  „Použít společné“ ji ve vaultu odebere. Stejně fungují moduly (modul vypnutý pro všechny vaulty jde
+  v jednom vaultu zapnout) a vzhled (společný je v `~/.config/samar/theme.toml`; vault s vlastním
+  motivem z něj nepřebírá barvy, efekty ani ikony). U změněné hodnoty stojí, odkud platí
+  („Nastaveno pro tento vault“, „Ze společného nastavení“), a odkaz vedle ji vrátí o vrstvu níž:
+  „Použít společné“, „Vrátit výchozí“, u barev a písem „Podle motivu“. Volba, kterou jiná volba právě vyřazuje
+  (např. šířka okna se zapnutým pamatováním velikosti), je zašedlá a píše proč. Volby, které
+  spouští programy, sahají na síť nebo obsahují hesla, a volby okna a vyhlazování hran berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,
   zobrazení, aplikace a pak skupiny modulů) nebo v `[keys]` (název akce = zkratka, např.
-  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
-  „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
+  `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky klikněte na zkratku
+  (nebo na ní stiskněte `Enter`) a stiskněte novou kombinaci; `Esc` nahrávání zruší, `Backspace`
+  nebo `Delete` zkratku odebere. Je-li kombinace obsazená, řádek řekne, který
+  příkaz o ni přijde, a nabídne „Přesunout sem“ a „Zrušit“; stejně se zeptá i „Vrátit výchozí“. Písmeno
+  potřebuje `Ctrl` nebo `Alt`, `F1`–`F12` stačí samotné. Zkratky pro úpravu textu a systémové (`Ctrl+C`, `Ctrl+V`,
+  `Ctrl+X`, `Ctrl+A`, `Ctrl+Z`, `Ctrl+Y`, `Ctrl+Shift+Z`, `Ctrl+Shift+V`, pohyb a mazání po slovech, `Alt+F4`…) přiřadit nejde;
+  zapsané ručně do souboru se nepoužijí a Samar na to upozorní. Pole nahoře filtruje podle názvu i podle kláves
+  (`ctrl k`). Zkratku jde dát každému příkazu palety kromě zapínání a vypínání modulů. `F1` ukáže přehled všech zkratek.
 - **Motiv:** Default (výchozí, světlý), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
-  Podle systému, vybírané z dlaždic s náhledem barev; písma a barvy v sekci Vzhled (zapisuje se
-  do `.samar/theme.toml`); ruční úprava souboru se projeví živě.
+  Podle systému, vybírané z dlaždic s náhledem barev; písma, všechny barvy motivu (barva odkazů a ovládacích prvků je „Hlavní barva“), barvy
+  zvýraznění, efekty a ikony v sekci Vzhled (zapisuje se do `.samar/theme.toml`, s „Všechny vaulty“ do
+  `~/.config/samar/theme.toml`); ruční úprava souboru se projeví živě.
+- **Okno a panely:** v Obecném je velikost okna po startu a zda si ji (i polohu) Samar pamatuje;
+  na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu („automaticky“ = 0, první „+“ nastaví nejmenší šířku), zda se pamatuje
+  jejich ruční změna, a záložka pravého panelu po otevření vaultu.
+- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu; proměnná prostředí `SAMAR_MSAA=0|1`
+  má přednost.
+- **První den týdne** (Obecné → Kalendář): pondělí, neděle nebo sobota ve všech kalendářích a v souhrnu
+  času. Čísla týdnů a týdenní poznámky zůstávají podle ISO.
+- **Řazení stromu** (Soubory a odkazy → Strom souborů): název, změněno nebo vytvořeno, vzestupně či
+  sestupně, složky první. Tlačítko nad stromem řazení změní jen do zavření vaultu.
+- **Úkoly:** u modulu Pohledy na úkoly je výchozí pohled a filtr po otevření vaultu.
 - **Omezit animace:** vypne animace rozhraní a pohyblivé efekty UFO; vypnutý pohyb v systému
   platí i bez volby. Ve Vzhledu je i zpoždění bubliny a zda bublina ukazuje zkratku.
 - **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a **Automatické
@@ -506,10 +566,26 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   každý zvlášť (Shift+kolečko nebo vodorovný pohyb touchpadu nad nimi, tenký ukazatel polohy dole),
   ostatní text se zalamuje dál. **Čísla řádků** vlevo od textu zapne Nastavení → Editor → Čísla
   řádků (ve zdroji i v Live Preview, ne v režimu čtení).
-- **Seznamy** se upravují jako TOML přímo v okně, každý u voleb, ke kterým patří, a uloží se až
-  tlačítkem „Uložit“: režim editoru podle složky v oddílu Editor, vlastní stavy úkolů u modulu Úkoly,
-  šablona podle složky u modulu Šablony, tlačítka lišty u modulu Lišta poznámky a oprávnění
-  rozšíření u modulu Rozšíření (platí jen z pohledu „Všechny vaulty“).
+- **Seznamy** se upravují formulářem, každý u voleb, ke kterým patří:
+
+  | Seznam | Kde | Pole |
+  |---|---|---|
+  | Režim editoru podle složky | Editor | Složka, Vzor cesty (stačí jedno), Režim |
+  | Vlastní stavy úkolů | modul Úkoly | Znak (každý jen jednou; vestavěný stav jde přebít), Název, Druh, Po odškrtnutí změnit na |
+  | Šablona podle složky | modul Šablony | Složka, Vzor cesty (stačí jedno), Šablona |
+  | Tlačítka lišty poznámky | modul Lišta poznámky | Název tlačítka, Po kliknutí (příkaz, vložit text, otevřít), Jen ve složce |
+  | Oprávnění rozšíření | modul Rozšíření | Rozšíření, Zapnuté, Čtení, Zápis, Přístup k síti, Otisk souboru |
+
+  Klik na položku ji rozbalí, „Přidat položku“ založí novou. „Odebrat“ jde vrátit odkazem „Zpět“
+  v hlášce dole. Pořadí mění „Nahoru“ a „Dolů“ nebo `Alt+↑` a `Alt+↓` (u pravidel platí první, které
+  poznámce odpovídá); oprávnění rozšíření pořadí nemají. „Vrátit výchozí“ odebere celý seznam a
+  nejdřív se zeptá. Seznam ze společného nastavení se při první změně ve vaultu zkopíruje do vaultu
+  a dál platí vaultu vlastní; „Použít společné“ ho odebere. Oprávnění rozšíření jdou zapnout jen
+  s „Platí pro: Všechny vaulty“ a potřebují otisk souboru (doplní ho odkaz pod polem), vault smí
+  rozšíření jen vypnout.
+  Pod seznamem je **Pokročilé: upravit jako TOML** pro ruční zápis. Komentáře a klíče, které
+  formulář nezná, v souboru zůstanou; taková položka má štítek „upraveno ručně“. Dokud je rozepsaný
+  text, nejdou měnit položky, a naopak.
 - **Soubory:** umístění nových poznámek, tvar a cesta odkazů (wikilink / Markdown), složka příloh,
   vynechání složek z indexu, stahování obrázků z internetu.
 - **Nápověda:** F1 otevře přehled zkratek, příkaz „Nápověda: uživatelská příručka“ tento text;
@@ -530,7 +606,7 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
 - Index vynechává složku šablon, složky `node_modules` a složky z volby „Vynechat z indexu“
   (Nastavení → Soubory a odkazy, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
-- Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
+- Poznámka se neuloží: konflikt s diskem ukáže pruh nad textem, jiný důvod (práva) stavový řádek.
 - Kontrola pravopisu nic nepodtrhává: pro některý ze zvolených jazyků chybí slovník
   (Nastavení → Psaní a úpravy → Kontrola pravopisu), nebo je modul vypnutý.
 - Hlášení a nápady: issues na GitHubu (`Luquas95/Samar`).

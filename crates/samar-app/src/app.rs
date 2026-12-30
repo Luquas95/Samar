@@ -2,16 +2,18 @@
 //! s měnitelnou šířkou, téma z `theme.toml` s živým přenačtením a otevřený vault
 //! s automatickým ukládáním. Vykreslení je ve `view.rs`.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{column, container, pane_grid, stack};
 use iced::{Element, Length, Settings, Size, Subscription, Task, Theme, stream, window};
-use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, VaultEvent};
+use samar_core::{Autosave, EditorMode, Keymap, RecentVaults, Shortcut, VaultEvent};
 use samar_index::{IndexEvent, Indexer, Progress};
 use samar_theme::ThemeError;
 
@@ -28,6 +30,7 @@ mod board;
 mod bulk;
 mod closing;
 mod completion;
+mod conflict;
 mod daily;
 mod deleted;
 mod diagram;
@@ -36,11 +39,15 @@ mod docs_view;
 mod editor_menu;
 mod export;
 mod extensions;
+#[cfg(test)]
+mod field_audit;
 mod find;
-mod focus_ring;
+pub(crate) mod focus_ring;
 mod format;
 mod gpu;
 mod graph;
+mod held;
+mod hidden_text;
 mod home;
 mod home_view;
 mod importer;
@@ -49,7 +56,10 @@ mod integrations_view;
 mod keyring;
 mod keyring_cleanup;
 pub(crate) mod keys;
+mod leave;
 mod links;
+mod list_form;
+mod list_view;
 pub(crate) mod look;
 mod maintenance;
 mod meta;
@@ -59,7 +69,10 @@ mod modules;
 mod notice;
 pub(crate) mod palette;
 mod panel;
+mod pickers;
+mod prefs;
 mod preview;
+mod repeat;
 mod rescue;
 mod restore;
 mod scripts;
@@ -85,10 +98,12 @@ pub(crate) mod tree;
 mod ui_flows;
 mod unit_field;
 mod vault_replace;
-mod vaults;
+pub(crate) mod vaults;
 mod views;
 mod welcome;
 mod zoom;
+
+pub(crate) use bars::plural;
 
 const TITLE: &str = "Samar";
 /// Proměnná prostředí s cestou k vlastnímu `theme.toml` (jinak `~/.config/samar/theme.toml`).
@@ -123,6 +138,7 @@ fn platform_specific() -> window::settings::PlatformSpecific {
 
 pub fn run() -> iced::Result {
     rescue::install_panic_hook();
+    let start = prefs::Startup::load();
     // Vestavěné fonty registruje `SystemFonts::load` bez kopie na haldu (#272).
     iced::application(Samar::new, Samar::update, Samar::view)
         .title(Samar::title)
@@ -130,14 +146,15 @@ pub fn run() -> iced::Result {
         .subscription(Samar::subscription)
         .default_font(fonts::default_font())
         .settings(Settings {
-            antialiasing: gpu::msaa(),
+            antialiasing: start.antialiasing,
             ..Settings::default()
         })
         .window(window::Settings {
             // Okno se zavírá až po uložení rozpracované poznámky (viz `Message::CloseRequested`).
             exit_on_close_request: false,
-            size: Size::new(1280.0, 800.0),
-            min_size: Some(Size::new(640.0, 400.0)),
+            size: start.size,
+            position: start.window_position(),
+            min_size: Some(prefs::MIN_WINDOW),
             icon: icon::window_icon(),
             platform_specific: platform_specific(),
             ..window::Settings::default()
@@ -215,6 +232,8 @@ pub(crate) enum Message {
     /// Ukazatel vstoupil na řádek stromu (`""` = kořen vaultu).
     HoverEnter(String),
     HoverLeave(String),
+    /// Dvojklik na poznámku ve stromu: otevře ji a klávesnici dá editoru.
+    TreeEdit(String),
     /// Levé tlačítko bylo uvolněno kdekoli v okně.
     PointerReleased,
     /// Prst se dotkl obrazovky (kdekoli v okně) v bodě a čase.
@@ -231,6 +250,8 @@ pub(crate) enum Message {
     FocusTree,
     /// „Zpět“ v hlášce o smazání: vrátí položku z koše.
     UndoTrash(String),
+    /// Vrátí naposled odebranou položku seznamu v Nastavení.
+    UndoListItem,
     /// SIGTERM, SIGINT nebo SIGHUP: uložit a skončit (#222).
     Terminate,
     /// Zahodit záchrannou kopii poznámky (text zůstane v historii verzí).
@@ -293,6 +314,12 @@ pub(crate) enum Message {
     OverlayMove(isize),
     /// Kolečko nad paletou: posun seznamu o řádky.
     OverlayScroll(isize),
+    /// Text z klávesnice, který nevzal žádný prvek okna.
+    Typed(String),
+    /// Prvek dotazu, který dostal fokus klávesnicí; `None` = textové pole.
+    PromptFocused(Option<iced::widget::Id>),
+    /// Klik dal prvku dotazu fokus (`true`), nebo mu ho vzal.
+    PromptPressed(iced::widget::Id, bool),
     /// Potvrdí vybraný výsledek (Enter).
     OverlayAccept,
     /// Klik na výsledek s daným pořadím.
@@ -336,10 +363,11 @@ pub(crate) enum Message {
     RebuildIndex,
     /// Okno změnilo velikost (kompaktní rozložení pro telefony).
     WindowSized(Size),
+    WindowMoved(iced::Point),
     /// Vysune šuplík (kompaktní rozložení), `None` ho zavře.
     Drawer(Option<mobile::Side>),
     OpenMediaView,
-    /// Tab „Smazané a historie“.
+    /// Tab „Koš“ (smazané položky a historie verzí).
     OpenDeletedView,
     Deleted(deleted::DeletedMessage),
     AgentRewrite,
@@ -431,14 +459,15 @@ pub(crate) enum MenuItem {
 }
 
 impl MenuItem {
+    /// Stálý popisek; záložku a mazání popisuje podle stavu nabídka ([`Samar::tree_menu_view`]).
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::OpenInNewTab => "Otevřít v novém tabu",
-            Self::ToggleBookmark => "Záložka: přidat nebo odebrat",
+            Self::ToggleBookmark => "Přidat záložku",
             Self::NewNote => "Nová poznámka",
             Self::NewFolder => "Nová složka",
             Self::Rename => "Přejmenovat",
-            Self::Trash => "Smazat (do koše)",
+            Self::Trash => "Přesunout do koše",
             Self::Style => "Ikona a barva…",
             Self::FolderNote => "Poznámka složky",
             Self::Duplicate => "Duplikovat",
@@ -498,8 +527,8 @@ pub(crate) enum Prompt {
         id: &'static str,
         name: String,
         dependents: Vec<String>,
-        /// Jiný vault zvolený v Nastavení; `None` = otevřený.
-        vault: Option<PathBuf>,
+        /// Čí nastavení se mění.
+        scope: settings::Scope,
     },
     /// Odebrání vaultu ze seznamu známých (Nastavení → Vaulty).
     ConfirmForgetVault {
@@ -526,6 +555,12 @@ pub(crate) enum Prompt {
     ConfirmDeleteOption {
         key: &'static str,
     },
+    /// Odebrání celého seznamu z nastavení (`settings::BLOCKS`).
+    ConfirmResetList {
+        key: &'static str,
+    },
+    /// Nevratné smazání z koše nebo z historie verzí.
+    ConfirmPurge(deleted::Purge),
     /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
     UnsavedSettings {
         what: settings::Unsaved,
@@ -572,6 +607,8 @@ impl Prompt {
             | Self::PlainOption { .. }
             | Self::ConfirmDisconnect { .. }
             | Self::ConfirmDeleteOption { .. }
+            | Self::ConfirmResetList { .. }
+            | Self::ConfirmPurge(_)
             | Self::ConfirmClose => confirm_if(false),
             Self::NewNote { .. }
             | Self::NewFolder { .. }
@@ -682,11 +719,15 @@ pub(crate) struct Samar {
     settings_memory: settings::SettingsMemory,
     /// Rozepsaný text seznamových voleb v okně Nastavení (`settings::BLOCKS`).
     pub(crate) settings_blocks: BTreeMap<&'static str, iced::widget::text_editor::Content>,
+    /// Naposled odebraná položka seznamu v Nastavení.
+    removed_item: Option<list_form::RemovedItem>,
     /// Globální `config.toml` (`None` v testech, aby nečetly nastavení uživatele).
     global_config: Option<PathBuf>,
     pub(crate) index_status: IndexStatus,
     /// Chyba mimo otevřenou poznámku (např. vault nejde otevřít); zůstane do zavření.
     pub(crate) notice: Option<String>,
+    /// Chyba vstupu otevřeného dialogu: jen v něm, zmizí psaním i s dialogem.
+    pub(crate) prompt_error: Option<String>,
     /// Informační hláška (průběh, výsledek akce); sama zmizí (UX-23).
     pub(crate) info: Option<notice::Info>,
     /// Otevřené kontextové menu (cesta položky, `""` = kořen).
@@ -717,6 +758,15 @@ pub(crate) struct Samar {
     tree_focus: bool,
     /// Položka pravého panelu s fokusem klávesnice; `Some` = panel má klávesnici (UX-04).
     pub(crate) panel_cursor: Option<usize>,
+    /// Je otevřený rozbalovací seznam v dialogu (mimo Nastavení)? Zvýšení `form_epoch` ho zavře.
+    form_menu: bool,
+    /// Klávesy, které jsou dole.
+    held: Rc<RefCell<held::Held>>,
+    form_epoch: usize,
+    /// Má klávesnici pruh konfliktu s diskem (Shift+F6)?
+    conflict_focus: bool,
+    /// Prvek otevřeného dotazu, který má fokus; `None` = žádný nebo textové pole.
+    pub(crate) prompt_focus: Option<iced::widget::Id>,
     /// Zkratky navigace: výchozí s přepsáním z `[keys]` v `config.toml` otevřeného vaultu.
     pub(crate) keymap: Keymap,
     /// Obsah pravého panelu: zpětné odkazy, zmínky a odchozí odkazy.
@@ -745,6 +795,10 @@ pub(crate) struct Samar {
     pub(crate) template_dialog: Option<templates::TemplateDialog>,
     /// Kalendář denních poznámek v pravém panelu.
     calendar: daily::Calendar,
+    /// Kterým dnem začíná týden v kalendářích.
+    week_start: samar_core::date::WeekStart,
+    /// Velikost okna a šířky bočních panelů.
+    frame: prefs::Frame,
     /// Plocha Domů (ADR 0058).
     home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
@@ -761,6 +815,8 @@ pub(crate) struct Samar {
     saved_layout: Option<samar_core::VaultLayout>,
     /// Aktivní tab a počet tabů aktivní skupiny při posledním odrolování lišty tabů (UX-31).
     tab_snap: Option<(usize, usize)>,
+    /// Poznámka, ke které se naposledy odroloval strom.
+    tree_snap: Option<String>,
     /// Animace, volby bublin a efekty tématu (ADR 0057).
     pub(crate) look: look::Look,
     /// Zavřené překryvné okno, které ještě dobíhá, a kdy se zavřelo (ADR 0057).
@@ -872,9 +928,11 @@ impl Samar {
             settings: None,
             settings_memory: settings::SettingsMemory::default(),
             settings_blocks: BTreeMap::new(),
+            removed_item: None,
             global_config: None,
             index_status: IndexStatus::Idle,
             notice: None,
+            prompt_error: None,
             info: None,
             menu: None,
             line_width: None,
@@ -890,11 +948,18 @@ impl Samar {
             welcome_selected: 0,
             tree_cursor: None,
             tree_focus: false,
+            conflict_focus: false,
+            prompt_focus: None,
+            form_menu: false,
+            held: Rc::default(),
+            form_epoch: 0,
             panel_cursor: None,
             overlay: None,
             task_dialog: None,
             template_dialog: None,
             calendar: daily::Calendar::default(),
+            week_start: samar_core::date::WeekStart::default(),
+            frame: prefs::Frame::default(),
             home: home::Home::default(),
             meta_edit: None,
             importer: None,
@@ -903,6 +968,7 @@ impl Samar {
             extensions: extensions::ExtensionState::default(),
             saved_layout: None,
             tab_snap: None,
+            tree_snap: None,
             look: look::Look::default(),
             closing: None,
             closing_tab: None,
@@ -973,6 +1039,19 @@ impl Samar {
         style::iced_theme(&self.theme)
     }
 
+    /// Které stisky kláves se posílají do `update`.
+    fn key_filter(&self) -> keys::KeyFilter {
+        let recording = self
+            .settings
+            .as_ref()
+            .is_some_and(|w| w.recording.is_some());
+        match &self.workspace {
+            _ if recording => keys::recorded_key,
+            Some(_) => keys::vault_key,
+            None => keys::welcome_key,
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::CloseRequested),
@@ -982,7 +1061,8 @@ impl Samar {
         ];
         subscriptions.extend(self.look_subscriptions());
         if let Some(path) = &self.theme_path {
-            subscriptions.push(Subscription::run_with(path.clone(), watch_theme));
+            let files = (path.clone(), self.theme_below());
+            subscriptions.push(Subscription::run_with(files, watch_theme));
         }
         if let Some(workspace) = &self.workspace {
             subscriptions.push(Subscription::run_with(
@@ -990,58 +1070,9 @@ impl Samar {
                 watch_vault,
             ));
         }
+        // Klávesnici hlídá kořen okna ([`held`]).
         if self.workspace.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Message::PointerReleased),
-                // Dotyk: zvednutý prst dokončí klepnutí nebo tažení jako uvolněné tlačítko (#116).
-                iced::Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
-                    Some(Message::TouchStarted(position, Instant::now()))
-                }
-                iced::Event::Touch(iced::touch::Event::FingerLifted { position, .. }) => {
-                    Some(Message::TouchEnded(position, Instant::now()))
-                }
-                iced::Event::Touch(iced::touch::Event::FingerLost { .. }) => {
-                    Some(Message::PointerReleased)
-                }
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
-                // Puštění do editoru obstará editor sám (zachytí ho).
-                iced::Event::Window(window::Event::FileDropped(path))
-                    if status == iced::event::Status::Ignored =>
-                {
-                    Some(Message::FileDropped(path))
-                }
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
-                    keys::mouse_button(button)
-                }
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key,
-                    modified_key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
-                    key: keys::shortcut_key(&key, &modified_key, &physical_key, modifiers),
-                    modifiers,
-                    // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
-                    handled: status == iced::event::Status::Captured,
-                }),
-                _ => None,
-            }));
-        }
-        // Uvítací obrazovka se ovládá klávesnicí (UX-02).
-        if self.workspace.is_none() {
-            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key, modifiers, ..
-                }) => Some(Message::KeyPressed {
-                    key,
-                    modifiers,
-                    handled: status == iced::event::Status::Captured,
-                }),
-                _ => None,
-            }));
+            subscriptions.push(iced::event::listen_with(keys::window_event));
         }
         // Tiká i při konfliktu (automatické ukládání stojí), aby se neuložený text průběžně
         // zapisoval do záchranné kopie (#222).
@@ -1093,7 +1124,22 @@ impl Samar {
         // Kopie otevřeného okna a seznam tabů pro doběh zavírání (ADR 0057).
         let overlay_before = self.closing_snapshot();
         let tabs_before = self.tab_lists();
+        let focus_before = self.editor.focus_epoch();
+        let dialog_before = self.dialog_kind();
+        let recording = |app: &Self| app.settings.as_ref().and_then(|window| window.recording);
+        let recording_before = recording(self);
+        let settings_before = self.settings.is_some();
+        let palette_before = self.overlay.is_some();
+        let picked = matches!(message, Message::OverlayAccept);
+        // Vyřízený dotaz se počítá, i když za ním hned přišel další stejný.
+        let answered = matches!(
+            message,
+            Message::PromptSubmit | Message::PromptCancel | Message::PromptRetry
+        );
         let task = self.update_message(message);
+        if self.prompt.is_none() {
+            self.prompt_error = None;
+        }
         self.track_closing(overlay_before, tabs_before);
         if let Some(before) = tab_before
             && self.active_tab() != before
@@ -1127,10 +1173,51 @@ impl Samar {
         if self.panel_cursor.is_some() && !self.editor.is_suspended() {
             self.panel_cursor = None;
         }
-        match self.snap_tab_bar() {
-            Some(snap) => Task::batch([task, snap]),
-            None => task,
+        if self.form_menu && !self.dialog_on_top() {
+            self.form_menu = false;
         }
+        if self.conflict_focus && !(self.editor.is_suspended() && self.conflict().is_some()) {
+            self.conflict_focus = false;
+        }
+        let snaps = [self.snap_tab_bar(), self.reveal_in_tree()];
+        let mut task = Task::batch(std::iter::once(task).chain(snaps.into_iter().flatten()));
+        // Editor dostal klávesnici: textové pole nebo tlačítko, které ji mělo, ji musí pustit.
+        if self.editor.focus_epoch() != focus_before && !self.editor.is_suspended() {
+            task = conflict::release_focus().chain(task);
+        }
+        // Jiný dotaz začíná bez fokusu, nebo s tím, který v něm prvek opravdu má.
+        let dialog = self.dialog_kind();
+        // Podržená klávesa patří tomu, co právě skončilo, ne tomu, co je pod ním.
+        if (recording_before.is_some() && recording(self).is_none())
+            || (settings_before && self.settings.is_none())
+            || (palette_before && (picked || self.overlay.is_none()))
+            || (dialog_before.is_some() && (answered || dialog != dialog_before))
+        {
+            self.held.borrow_mut().wait();
+        }
+        if dialog != dialog_before {
+            self.prompt_focus = None;
+            if dialog.is_some() {
+                task = task.chain(iced::advanced::widget::operate(
+                    focus_ring::DialogFocus::look_in_prompt(),
+                ));
+            }
+        }
+        task
+    }
+
+    /// Dá klávesnici editoru aktivní poloviny okna a vezme ji stromu, panelu i pruhu konfliktu.
+    /// Volá ji každá cesta, která otevírá poznámku nebo mění aktivní tab či polovinu. Pod
+    /// otevřeným dialogem nebo Nastavením editor klávesnici nedostane.
+    pub(super) fn focus_active_editor(&mut self) {
+        if self.overlay_open() || self.settings.is_some() {
+            self.editor.set_suspended(true);
+            return;
+        }
+        self.tree_focus = false;
+        self.panel_cursor = None;
+        self.conflict_focus = false;
+        self.editor.request_focus();
     }
 
     /// Lišta tabů se při změně aktivního tabu odroluje tak, aby byl vidět (UX-31): poměrná
@@ -1163,6 +1250,63 @@ impl Samar {
         ) {
             self.tab_snap = None;
         }
+        // Výběr z rozbalovacího seznamu dialogu ho zavřel.
+        if matches!(
+            message,
+            Message::TaskDialog(_)
+                | Message::Template(_)
+                | Message::MetaEdit(_)
+                | Message::Import(_)
+        ) {
+            self.form_menu = false;
+        }
+        // Úprava ani hledání v textu, který uživatel nevidí (nástěnka, kresba, pohledy).
+        if self.blocked_by_hidden_text(&message) {
+            return Task::none();
+        }
+        // Přechod na jiný tab nebo poznámku mimo strom bere stromu klávesnici: Delete a F2 by
+        // jinak platily pro řádek, který uživatel dávno opustil.
+        if self.tree_focus
+            && matches!(
+                message,
+                Message::ActivateTab(_)
+                    | Message::OtherTab(_)
+                    | Message::CycleTab(_)
+                    | Message::HistoryBack
+                    | Message::HistoryForward
+                    | Message::OpenNote(_)
+                    | Message::OpenHome
+            )
+        {
+            self.tree_focus = false;
+            self.editor.request_focus();
+        }
+        // Rozepsaná vlastnost se uloží, než její pole nebo poznámka zmizí. Ostatní cesty
+        // k jiné poznámce hlídá `open_note` a `navigate`.
+        if matches!(
+            message,
+            Message::OpenHome
+                | Message::OpenTasksView
+                | Message::OpenTimeView
+                | Message::OpenGraphView
+                | Message::OpenAgentView
+                | Message::OpenMediaView
+                | Message::OpenDeletedView
+                | Message::OpenVault(_)
+                | Message::VaultPicked(Some(_))
+                | Message::CreateVault(_)
+                | Message::NewVaultPicked(Some(_))
+                | Message::OpenSampleVault
+                | Message::PanelTab(_)
+                | Message::ToggleSidePanel(_)
+                | Message::Drawer(_)
+                | Message::SaveNow
+                | Message::FocusLost
+                | Message::CloseRequested
+                | Message::Terminate
+        ) {
+            self.commit_properties();
+        }
         // Výběr vaultu v levém panelu se po volbě zavře.
         if matches!(message, Message::OpenVault(_) | Message::PickVault) {
             self.look.vault_menu = false;
@@ -1170,7 +1314,9 @@ impl Samar {
         match message {
             Message::Resized(pane_grid::ResizeEvent { split, ratio }) => {
                 self.panes.resize(split, ratio);
+                self.panel_dragged(split);
             }
+            Message::WindowMoved(position) => self.frame.moved(position),
             Message::Editor(Action::PasteImage) => return self.paste_image(),
             Message::Editor(Action::Zoom(delta)) => self.zoom_by_wheel(delta),
             Message::Zoom(step) => self.zoom_step(step),
@@ -1310,8 +1456,16 @@ impl Samar {
                     indexer.apply(&events);
                 }
                 self.docs_vault_events(&events);
+                let suspended = self.editor.is_suspended();
                 if let Some(workspace) = &mut self.workspace {
+                    let half = workspace.active_second();
                     workspace.apply_events(&events, &mut self.editor);
+                    // Smazaný soubor mohl zavřít tab i celou polovinu okna a vyměnit editor.
+                    if suspended {
+                        self.editor.set_suspended(true);
+                    } else if workspace.active_second() != half {
+                        self.editor.request_focus();
+                    }
                     // Po reloadu z disku nebo při konfliktu už není co automaticky ukládat.
                     if !workspace.is_dirty(&self.editor) || !workspace.can_autosave() {
                         self.autosave.clear();
@@ -1323,6 +1477,9 @@ impl Samar {
                 if let Some(workspace) = &mut self.workspace {
                     workspace.resolve(resolution, &mut self.editor);
                     self.autosave.clear();
+                }
+                if self.conflict_focus {
+                    self.editor.request_focus();
                 }
             }
             Message::CycleSort => {
@@ -1349,7 +1506,10 @@ impl Samar {
                 self.prompt_input = text.replace(['\n', '\r'], "");
                 return self.prompt_submit();
             }
-            Message::PromptInput(text) => self.prompt_input = text,
+            Message::PromptInput(text) => {
+                self.prompt_input = text;
+                self.prompt_error = None;
+            }
             Message::NewEntry(note) => return self.new_entry(note),
             Message::PromptSubmit => {
                 let task = self.prompt_submit();
@@ -1412,6 +1572,16 @@ impl Samar {
                     self.hover = None;
                 }
             }
+            Message::TreeEdit(path) => {
+                // Druhé uvolnění tlačítka už klávesnici stromu nevrátí.
+                self.drag = None;
+                // Přílohu otevřel v systému už první klik.
+                if !crate::system::is_foreign_file(&path) {
+                    self.open_note(&path);
+                }
+                self.tree_focus = false;
+                self.editor.request_focus();
+            }
             Message::PointerReleased => {
                 if !self.view_pointer_released()
                     && !self.board_pointer_released()
@@ -1430,6 +1600,7 @@ impl Samar {
                 #[cfg(target_os = "android")]
                 self.mobile.set_insets(iced_winit::android_insets());
                 self.mobile.resized(size);
+                self.frame_resized(size);
                 // Jiný monitor může mít jinou hustotu (ilustrace tématu, #303).
                 return Self::scale_factor_task();
             }
@@ -1522,6 +1693,11 @@ impl Samar {
                     self.notice = Some(error);
                 }
             }
+            // Rozbalovací seznam dialogu; v Nastavení si ho hlídá okno samo.
+            Message::Settings(settings::SettingsMessage::Menu(open)) if self.settings.is_none() => {
+                self.form_menu = open;
+                self.meta.menu = open && !self.dialog_on_top();
+            }
             Message::Settings(message) => return self.settings_update(message),
             Message::ConfigChanged => self.reload_config(),
             Message::OpenTimeView => {
@@ -1550,6 +1726,14 @@ impl Samar {
                 modifiers,
                 handled,
             } => return self.key_pressed(&key, modifiers, handled),
+            // Nástěnka má místo režimů dvojici Nástěnka / Markdown.
+            Message::ToggleEditorMode if self.board_note().is_some() => {
+                self.board_message(board::BoardMessage::Markdown(true));
+            }
+            Message::ToggleEditorMode if self.board_as_markdown() => {
+                self.board_message(board::BoardMessage::Markdown(false));
+            }
+            Message::ToggleReadingMode if self.board_note().is_some() => {}
             Message::ToggleEditorMode => self.set_note_mode(self.editor.mode().toggled()),
             Message::ToggleReadingMode => {
                 let back = self
@@ -1587,6 +1771,7 @@ impl Samar {
                         | Action::ScrollHorizontal(_)
                         | Action::ScrollBlock { .. }
                         | Action::ScrollTo(_)
+                        | Action::RefreshImages
                 ) {
                     if let Some(editor) = self
                         .workspace
@@ -1658,7 +1843,15 @@ impl Samar {
                 }
                 self.refresh_calendar();
             }
-            Message::Meta(message) => self.meta_message(message),
+            Message::Meta(message) => return self.meta_message(message),
+            Message::Typed(text) => return self.typed(&text),
+            Message::PromptFocused(id) => {
+                self.prompt_focus = id.filter(|_| self.dialog_on_top());
+            }
+            Message::PromptPressed(id, true) => self.prompt_focus = Some(id),
+            Message::PromptPressed(id, false) => {
+                self.prompt_focus.take_if(|focused| *focused == id);
+            }
             Message::Template(message) => self.template_message(message),
             Message::Daily(message) => return self.daily_message(message),
             Message::SaveNow => self.save_now(),
@@ -1712,7 +1905,20 @@ impl Samar {
                 self.check_ring();
                 return self.settings_effects();
             }
-            // Shift+F6 posílá klávesnici dokola: editor → strom → pravý panel → editor (UX-04).
+            // Shift+F6 posílá klávesnici dokola: editor → (pruh konfliktu s diskem) → strom →
+            // pravý panel → editor (UX-04).
+            Message::FocusTree if self.conflict_focus => {
+                self.conflict_focus = false;
+                self.focus_tree(None);
+                return conflict::release_focus();
+            }
+            Message::FocusTree
+                if self.conflict().is_some()
+                    && !self.tree_has_focus()
+                    && !self.panel_has_focus() =>
+            {
+                return self.focus_conflict();
+            }
             Message::FocusTree => {
                 if self.tree_has_focus() {
                     self.tree_focus = false;
@@ -1729,6 +1935,10 @@ impl Samar {
                 }
             }
             Message::UndoTrash(path) => self.undo_trash(&path),
+            Message::UndoListItem => {
+                self.undo_removed_item();
+                return self.settings_effects();
+            }
             Message::Terminate => return self.terminate(),
             Message::RescueDiscard(path) => self.discard_rescue(&path),
         }
@@ -1832,14 +2042,18 @@ impl Samar {
     }
 
     fn open_vault(&mut self, path: &Path) -> Task<Message> {
-        // Rozpracovaná poznámka starého vaultu se nesmí ztratit.
+        // Rozpracovaná poznámka starého vaultu ani rozepsané vlastnosti se nesmí ztratit.
+        self.commit_properties();
         if self.save() == Saved::No {
-            self.notice =
-                Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
+            self.notice = Some(
+                "Rozpracovanou poznámku nejde uložit, vyřeš konflikt s diskem nebo chybu ukládání."
+                    .into(),
+            );
             return Task::none();
         }
         // Rozepsané volby Nastavení patří tomu, pro co byly psané, ne novému vaultu.
         self.flush_drafts(None);
+        self.store_property_drafts();
         match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
@@ -1855,10 +2069,7 @@ impl Samar {
                     });
                 if !self.theme_override {
                     let theme_file = workspace.vault().theme_file();
-                    self.theme_path = Some(theme_file.clone());
-                    let theme = samar_theme::Theme::load_or_default(&theme_file)
-                        .map_err(|error| error.to_string());
-                    self.apply_theme(theme);
+                    self.theme_path = Some(theme_file);
                 }
                 self.recent.add(&root);
                 self.save_recent();
@@ -1876,6 +2087,13 @@ impl Samar {
                 ));
                 self.index_status = IndexStatus::Running(None);
                 self.workspace = Some(workspace);
+                if !self.theme_override {
+                    self.reload_theme_file();
+                }
+                // Rozepsané vlastnosti a tagy patří starému vaultu: do stejně pojmenované
+                // poznámky nového se nesmí zapsat. Musí předcházet otevírání poznámek.
+                self.meta = meta::Meta::default();
+                self.load_property_drafts();
                 self.notice = None;
                 self.menu = None;
                 if self.prompt.take().is_some() {
@@ -1892,6 +2110,8 @@ impl Samar {
                 self.load_keymap();
                 self.load_bars();
                 self.load_modules();
+                self.apply_prefs();
+                self.apply_start_views();
                 self.settings_vault_opened();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
@@ -1958,6 +2178,7 @@ impl Samar {
             self.open_foreign_file(relative);
             return;
         }
+        self.commit_properties();
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -1965,6 +2186,7 @@ impl Samar {
         self.autosave.clear();
         self.request_embeds();
         self.refresh_panel();
+        self.focus_active_editor();
     }
 
     /// Escape a šipky ovládají okno i z pole dotazu, které je bere; ostatní zkratky platí jen
@@ -2000,6 +2222,9 @@ impl Samar {
         {
             return self.settings_shortcut(handled);
         }
+        if let Some(task) = self.conflict_key(key, modifiers, handled) {
+            return task;
+        }
         if !handled && let Some(task) = self.tree_key(key, modifiers) {
             return task;
         }
@@ -2009,15 +2234,27 @@ impl Samar {
         if !handled && let Some(task) = self.welcome_key(key, modifiers) {
             return task;
         }
+        if let Some(task) = self.graph_key(key, modifiers) {
+            return task;
+        }
+        if !handled && let Some(message) = self.board_key(key, modifiers) {
+            return self.update(message);
+        }
         let popup = self
             .completion
             .as_ref()
             .is_some_and(completion::Completion::is_visible);
+        let plain = focus_ring::plain(modifiers);
         let overlay = match key {
             Key::Named(Named::ArrowUp) if popup && !handled => Some(Message::CompletionMove(-1)),
             Key::Named(Named::ArrowDown) if popup && !handled => Some(Message::CompletionMove(1)),
             Key::Named(Named::Enter | Named::Tab) if popup && !handled => {
                 Some(Message::CompletionAccept)
+            }
+            Key::Named(Named::Escape) if self.form_menu && self.dialog_on_top() => {
+                self.form_menu = false;
+                self.form_epoch += 1;
+                return Task::none();
             }
             Key::Named(Named::Escape) if self.editor_menu.is_some() => {
                 Some(Message::CloseEditorMenu)
@@ -2037,6 +2274,14 @@ impl Samar {
                     PromptEnter::Cancel => Message::PromptCancel,
                     PromptEnter::Retry => Message::PromptRetry,
                 })
+            }
+            // Enter mimo pole a tlačítka dialogu ho potvrdí.
+            Key::Named(Named::Enter)
+                if !handled
+                    && plain
+                    && let Some(submit) = self.dialog_submit() =>
+            {
+                Some(submit)
             }
             // Šipky v Nastavení přepínají oddíly navigace (#306).
             Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(
@@ -2085,19 +2330,26 @@ impl Samar {
         if handled {
             return Task::none();
         }
-        let message = keys::shortcut_of(key, modifiers).and_then(|shortcut| {
-            let action = self.keymap.action(&shortcut)?;
-            // Zkratky vypnutých modulů nefungují.
-            self.action_enabled(action)
-                .then(|| keys::message(action))
-                .flatten()
-        });
+        let action = keys::shortcut_of(key, modifiers)
+            .and_then(|shortcut| self.keymap.action(&shortcut).map(str::to_owned));
+        let in_tree = self.tree_has_focus();
+        let Some(action) = action else {
+            if matches!(key, Key::Named(Named::Space)) && plain {
+                return self.typed(" ");
+            }
+            return self.tree_edit(key, modifiers);
+        };
+        // Zkratky vypnutých modulů nefungují.
+        let message = self
+            .action_enabled(&action)
+            .then(|| keys::message(&action))
+            .flatten();
         // Úprava textu zkratkou patří editoru jen tehdy, když má vstup (ne pole hledání).
-        // Ve stromu nesmí zkratka upravit poznámku (UX-04).
-        let tree = self.tree_has_focus() || self.panel_has_focus();
+        // Ze stromu ji zkratka editoru předá, v pravém panelu poznámku neupraví (UX-04).
+        let beside = in_tree || self.panel_has_focus();
         let message = message.filter(|m| {
             let edits = matches!(m, Message::Editor(_))
-                || (tree
+                || (beside
                     && matches!(
                         m,
                         Message::Format(_)
@@ -2105,6 +2357,9 @@ impl Samar {
                             | Message::TaskCommand(_)
                             | Message::InsertLink
                     ));
+            if edits && in_tree && self.text_takes_keys() {
+                self.focus_active_editor();
+            }
             !(edits && self.editor.is_suspended())
         });
         let task = message.map_or_else(Task::none, |message| self.update(message));
@@ -2126,6 +2381,7 @@ impl Samar {
 
     /// Přepne režim poznámky v aktivním panelu; ostatní poznámky zůstávají ve svém režimu.
     fn set_note_mode(&mut self, mode: EditorMode) {
+        self.commit_properties();
         match &mut self.workspace {
             Some(workspace) => workspace.set_note_mode(mode, &mut self.editor),
             None => self.editor.set_mode(mode),
@@ -2223,8 +2479,20 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        let (overrides, mut warnings) = workspace.key_overrides();
-        let (keymap, more) = Keymap::build(keys::DEFAULTS, &overrides);
+        let (mut overrides, mut warnings) = workspace.key_overrides();
+        // Ručně zapsaná zkratka by jinak vzala třeba kopírování.
+        overrides.retain(|action, text| {
+            let reason = Shortcut::parse(text).and_then(|key| keys::reserved_reason(&key));
+            if let Some(reason) = &reason {
+                let name = self.action_label(action);
+                warnings.push(format!(
+                    "Zkratky: {reason} příkazu „{name}“, platí výchozí."
+                ));
+            }
+            reason.is_none()
+        });
+        let (keymap, more) =
+            Keymap::build_named(keys::DEFAULTS, &overrides, |id| self.action_label(id));
         warnings.extend(more);
         self.keymap = keymap;
         if !warnings.is_empty() && self.notice.is_none() {
@@ -2244,6 +2512,7 @@ impl Samar {
         &mut self,
         action: impl FnOnce(&mut Workspace, &mut EditorState) -> Result<(), String>,
     ) {
+        self.commit_properties();
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -2253,6 +2522,7 @@ impl Samar {
         self.close_completion();
         self.request_embeds();
         self.refresh_panel();
+        self.focus_active_editor();
     }
 
     /// Odebere vault ze seznamu naposledy otevřených. Soubory vaultu ani jeho připojení WebDAV
@@ -2286,6 +2556,11 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let screen = self.inset_view();
+        held::Keyboard::new(screen, Rc::clone(&self.held), self.key_filter()).into()
+    }
+
+    fn inset_view(&self) -> Element<'_, Message> {
         let screen = self.screen_view();
         if self.mobile.insets == iced::Padding::ZERO {
             return screen;
@@ -2439,24 +2714,21 @@ fn layout() -> pane_grid::Configuration<Area> {
 }
 
 /// Proud zpráv o změně souboru tématu; watcher žije, dokud běží tento stream.
-#[expect(
-    clippy::ptr_arg,
-    reason = "`Subscription::run_with` vyžaduje `fn(&D)` pro `D = PathBuf`"
-)]
-fn watch_theme(path: &PathBuf) -> impl Stream<Item = Message> + use<> {
-    let path = path.clone();
+fn watch_theme((own, shared): &(PathBuf, Option<PathBuf>)) -> impl Stream<Item = Message> + use<> {
+    let (own, shared) = (own.clone(), shared.clone());
     stream::channel(4, async move |mut output| {
         let (tx, mut rx) = mpsc::unbounded();
-        let watcher = samar_theme::watch(&path, move |theme| {
+        let files: Vec<PathBuf> = [own.clone()].into_iter().chain(shared.clone()).collect();
+        let watcher = samar_core::watch_files(&files, move || {
+            let theme = samar_theme::Theme::load_layered(shared.as_deref(), &own);
             // Příjemce zanikl spolu se subscription, pak je odeslání zbytečné.
             let _ = tx.unbounded_send(theme.map_err(|error: ThemeError| error.to_string()));
         });
         let _watcher = match watcher {
             Ok(watcher) => watcher,
             Err(error) => {
-                let _ = output
-                    .send(Message::ThemeReloaded(Err(error.to_string())))
-                    .await;
+                let error = ThemeError::from(error).to_string();
+                let _ = output.send(Message::ThemeReloaded(Err(error))).await;
                 return;
             }
         };
@@ -3355,7 +3627,11 @@ pub(crate) mod tests {
         let _ = app.update(Message::NewEntry(true));
         let _ = app.update(Message::PromptInput("a\tb".into()));
         let _ = app.update(Message::PromptSubmit);
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("řídicí")));
+        assert!(
+            app.prompt_error
+                .as_deref()
+                .is_some_and(|n| n.contains("řídicí"))
+        );
         assert!(!dir.path().join("a\tb.md").exists());
     }
 
@@ -3386,8 +3662,22 @@ pub(crate) mod tests {
         assert_eq!(app.prompt_input, "a");
         let _ = app.update(Message::PromptInput("Nová".into()));
         let _ = app.update(Message::PromptSubmit);
-        assert!(app.notice.as_deref().unwrap().contains("už existuje"));
+        // Chyba patří jen do dialogu, ne do stavového řádku; psaní i Zrušit ji smaže.
+        let refused = |app: &Samar| {
+            app.prompt_error
+                .as_deref()
+                .is_some_and(|error| error.contains("už existuje"))
+        };
+        assert!(refused(&app) && app.notice.is_none());
         assert!(app.prompt.is_some());
+        let _ = app.update(Message::PromptInput("Nov".into()));
+        assert_eq!(app.prompt_error, None);
+        let _ = app.update(Message::PromptInput("Nová".into()));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(refused(&app));
+        let _ = app.update(Message::PromptCancel);
+        assert_eq!((&app.prompt_error, &app.notice), (&None, &None));
+        let _ = app.update(Message::MenuPick(MenuItem::Rename, "P/a.md".into()));
         let _ = app.update(Message::PromptInput("b".into()));
         let _ = app.update(Message::PromptSubmit);
         assert!(dir.path().join("P/b.md").is_file());
@@ -3417,7 +3707,12 @@ pub(crate) mod tests {
     fn the_tree_takes_the_keyboard_and_gives_it_back() {
         use iced::keyboard::key::Named;
         use iced::keyboard::{Key, Modifiers};
-        let dir = vault_dir(&[("a.md", "A"), ("b.md", "B"), ("d/c.md", "C")]);
+        let dir = vault_dir(&[
+            ("a.md", "A"),
+            ("b.md", "B"),
+            ("d/c.md", "C"),
+            (".samar/config.toml", "[files]\ndelete-to = \"vault\"\n"),
+        ]);
         let mut app = app();
         let _ = app.open_vault(dir.path());
         app.open_note("a.md");
@@ -3452,9 +3747,13 @@ pub(crate) mod tests {
         assert!(matches!(app.prompt, Some(Prompt::Rename { .. })));
         let _ = app.update(Message::PromptCancel);
         assert!(app.tree_has_focus());
+        // Delete maže do koše bez dotazu, Ctrl+Z vrací; klávesnice zůstává stromu.
         named(&mut app, Named::Delete, Modifiers::empty());
-        assert!(matches!(app.prompt, Some(Prompt::ConfirmTrash { .. })));
-        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none() && app.tree_has_focus());
+        assert!(!dir.path().join("b.md").exists());
+        press(&mut app, Key::Character("z".into()), Modifiers::CTRL);
+        assert!(dir.path().join("b.md").is_file());
+        assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));
 
         // Enter otevře poznámku a vrátí klávesnici editoru.
         named(&mut app, Named::Enter, Modifiers::empty());
@@ -3467,11 +3766,34 @@ pub(crate) mod tests {
         assert!(!app.tree_has_focus());
         assert!(!app.editor.is_suspended());
 
-        // Klik myší na poznámku ji otevře a klávesnici dá editoru.
+        // Klik myší na poznámku ji otevře a klávesnici nechá stromu.
         drag(&mut app, "a.md", "a.md");
         assert_eq!(app.editor.editor().text(), "A");
-        assert!(!app.tree_has_focus());
-        assert!(!app.editor.is_suspended());
+        assert!(app.tree_has_focus());
+        assert!(app.editor.is_suspended());
+        // F2 a Delete platí pro řádek, na který se kliklo.
+        named(&mut app, Named::F2, Modifiers::empty());
+        assert!(matches!(&app.prompt, Some(Prompt::Rename { path }) if path == "a.md"));
+        let _ = app.update(Message::PromptCancel);
+        named(&mut app, Named::ArrowDown, Modifiers::empty());
+        assert_eq!(app.tree_cursor.as_deref(), Some("b.md"));
+        // Dvojklik dá klávesnici editoru, uvolnění tlačítka ji stromu nevrátí.
+        let _ = app.update(Message::DragStart("b.md".into()));
+        let _ = app.update(Message::TreeEdit("b.md".into()));
+        let _ = app.update(Message::PointerReleased);
+        assert_eq!(app.editor.editor().text(), "B");
+        assert!(!app.tree_has_focus() && !app.editor.is_suspended());
+        // Přechod na jiný tab nebo poznámka z přepínače také.
+        drag(&mut app, "a.md", "a.md");
+        let _ = app.update(Message::OpenOverlay(palette::OverlayKind::Switcher));
+        let _ = app.update(Message::OverlayInput("b".into()));
+        let _ = app.update(Message::OverlayAccept);
+        assert_eq!(app.editor.editor().text(), "B");
+        assert!(!app.tree_has_focus() && !app.editor.is_suspended());
+        drag(&mut app, "a.md", "a.md");
+        assert!(app.tree_has_focus());
+        let _ = app.update(Message::HistoryBack);
+        assert!(!app.tree_has_focus() && !app.editor.is_suspended());
 
         // Klik na složku nechá klávesnici stromu a šipky pokračují od ní.
         drag(&mut app, "d", "d");
@@ -3604,7 +3926,8 @@ pub(crate) mod tests {
         assert!(app.overlay.is_none());
         press(&mut app, Key::Character("o".into()), Modifiers::ALT);
         assert!(app.overlay.is_some());
-        assert!(app.notice.as_deref().is_some_and(|n| n.contains("search")));
+        let name = app.action_label("search");
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains(&name)));
         let _ = app.update(Message::OverlayClose);
         press(
             &mut app,
@@ -3791,13 +4114,11 @@ pub(crate) mod tests {
         let (_dir, mut app) = open_with_note("a");
         // Ctrl+D je v mapě kláves (vybrat další výskyt), Alt+písmeno nic nevloží.
         assert_eq!(
-            app.keymap
-                .action(&samar_core::Shortcut::parse("Ctrl+D").unwrap()),
+            app.keymap.action(&Shortcut::parse("Ctrl+D").unwrap()),
             Some("select-next")
         );
         assert_eq!(
-            app.keymap
-                .action(&samar_core::Shortcut::parse("Ctrl+K").unwrap()),
+            app.keymap.action(&Shortcut::parse("Ctrl+K").unwrap()),
             Some("code-block")
         );
         let _ = app.update(Message::KeyPressed {
@@ -4066,11 +4387,13 @@ pub(crate) mod tests {
 
         meta(&mut app, meta::MetaMessage::Input("n".into(), "x".into()));
         meta(&mut app, meta::MetaMessage::Submit("n".into()));
-        assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("není číslo"))
+        // Chyba je u pole, ne ve stavovém řádku, a rozepsaný text nezmizí.
+        assert_eq!(
+            app.property_draft("n"),
+            Some(("x", true)),
+            "rozepsaná hodnota s chybou"
         );
+        assert!(app.editor.editor().text().contains("\nn: 1\n"));
 
         meta(&mut app, meta::MetaMessage::NewKey("hotovo".into()));
         meta(&mut app, meta::MetaMessage::Add);

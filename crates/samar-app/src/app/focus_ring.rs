@@ -35,7 +35,13 @@ use iced::{
     Vector, mouse, touch,
 };
 
+use super::importer::ImportMessage;
+use super::meta_edit::MetaEditMessage;
+use super::scripts::ScriptMessage;
 use super::settings::{SettingsMessage, dialog_id, settings_body_id};
+use super::sidebar::{ellipsize_middle, ellipsize_rows, text_width};
+use super::task_dialog::DialogMessage;
+use super::templates::TemplateMessage;
 use super::{Message, Prompt, Samar};
 use crate::style;
 
@@ -53,6 +59,11 @@ pub(super) fn stop_id(kind: &str, key: impl std::fmt::Display) -> Id {
 /// Id dialogu nad Nastavením (potvrzovací dotaz).
 pub(crate) fn prompt_dialog_id() -> Id {
     Id::new("settings-prompt")
+}
+
+/// Zastávka dotazu, která pošle `message`.
+pub(crate) fn prompt_stop_id(message: &Message) -> Id {
+    Id::from(format!("settings-prompt-{message:?}"))
 }
 
 /// Kruh fokusu ve stavu okna Nastavení.
@@ -89,10 +100,15 @@ pub(crate) struct FocusReport {
     /// Zastávka s fokusem; `None` = fokus má textové pole.
     pub(super) at: Option<Id>,
     pub(super) order: Vec<Id>,
+    /// Hlásí dotaz, ne okno Nastavení.
+    prompt: bool,
 }
 
 impl From<FocusReport> for Message {
     fn from(report: FocusReport) -> Self {
+        if report.prompt {
+            return Self::PromptFocused(report.at);
+        }
         Self::Settings(SettingsMessage::RingMoved(report))
     }
 }
@@ -104,7 +120,7 @@ impl From<FocusReport> for () {
 }
 
 /// Klávesy bez Ctrl, Alt a Super; ty patří zkratkám aplikace.
-fn plain(modifiers: Modifiers) -> bool {
+pub(super) fn plain(modifiers: Modifiers) -> bool {
     !(modifiers.control() || modifiers.alt() || modifiers.logo())
 }
 
@@ -145,8 +161,25 @@ fn pressed(event: &Event) -> bool {
 struct StopMark {
     /// Zastaví se na ní Tab? (Ne na zašedlé.)
     step: bool,
+    /// Tab na ni dojde až za následujícím prvkem.
+    late: bool,
     /// Vyplní operace: fokus dostává bez rámečku.
     quiet: bool,
+}
+
+/// Kdy se na zastávce zastaví Tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Yes,
+    Skip,
+    /// Až za prvkem, který je v okně hned po ní.
+    Late,
+}
+
+impl Step {
+    fn when(on: bool) -> Self {
+        if on { Self::Yes } else { Self::Skip }
+    }
 }
 
 /// Fokus zastávky; id hlídá, že po překreslení nepřejde na jiný prvek na stejném místě.
@@ -169,10 +202,14 @@ impl Focus {
 
     /// Ohlásí se operaci jako zastávka. Tichá operace (po kliku myší) rámeček neukáže, ani když
     /// prvek fokus už má; rámeček, který vidět byl, zůstane.
-    fn report(&mut self, step: bool, bounds: Rectangle, operation: &mut dyn Operation) {
+    fn report(&mut self, step: Step, bounds: Rectangle, operation: &mut dyn Operation) {
         let id = self.id.clone();
         let shown = self.focused && self.visible;
-        let mut mark = StopMark { step, quiet: false };
+        let mut mark = StopMark {
+            step: step != Step::Skip,
+            late: step == Step::Late,
+            quiet: false,
+        };
         operation.custom(Some(&id), bounds, &mut mark);
         operation.focusable(Some(&id), bounds, self);
         if mark.quiet {
@@ -257,6 +294,8 @@ pub(super) struct Stop<'a> {
     gap: Padding,
     /// Hlásí klik oknu Nastavení (dotaz nad ním ne, kruh Nastavení na něj počká).
     tracked: bool,
+    /// Prvek dotazu: klik na něj změní, co spustí Enter.
+    in_prompt: bool,
 }
 
 impl<'a> Stop<'a> {
@@ -276,6 +315,7 @@ impl<'a> Stop<'a> {
             radius: style::RADIUS_ROW,
             gap: RING_GAP.into(),
             tracked: true,
+            in_prompt: false,
         }
     }
 
@@ -322,8 +362,14 @@ impl<'a> Stop<'a> {
         self
     }
 
-    fn untracked(mut self) -> Self {
+    pub(super) fn untracked(mut self) -> Self {
         self.tracked = false;
+        self
+    }
+
+    fn in_prompt(mut self) -> Self {
+        self.tracked = false;
+        self.in_prompt = true;
         self
     }
 
@@ -401,7 +447,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
     ) {
         let state = tree.state.downcast_mut::<Focus>();
         // Zašedlý prvek Tab přeskočí; fokus mu ale zůstane, ať během čekání neuteče jinam.
-        state.report(self.enabled() && !self.skipped, layout.bounds(), operation);
+        let step = Step::when(self.enabled() && !self.skipped);
+        state.report(step, layout.bounds(), operation);
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(
                 &mut tree.children[0],
@@ -435,8 +482,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
         );
         let state = tree.state.downcast_mut::<Focus>();
         if pressed(event) {
-            let over = self.enabled() && cursor.is_over(layout.bounds());
+            // Klik na prvek, který fokus má, ho nevezme, ani když se zrovna ovládat nedá
+            // (nahrávání zkratky).
+            let over = (self.enabled() || state.focused) && cursor.is_over(layout.bounds());
+            let before = state.focused;
             state.press(over, self.tracked, shell);
+            if self.in_prompt && state.focused != before {
+                shell.publish(Message::PromptPressed(self.id.clone(), over));
+            }
             return;
         }
         if let Event::Keyboard(keyboard::Event::KeyPressed {
@@ -546,6 +599,8 @@ pub(super) struct Arrows<'a> {
     content: Element<'a, Message>,
     up: Option<Message>,
     down: Option<Message>,
+    /// Klávesy s Altem (posun položky seznamu) místo samotných šipek.
+    alt: bool,
 }
 
 impl<'a> Arrows<'a> {
@@ -558,6 +613,19 @@ impl<'a> Arrows<'a> {
             content: content.into(),
             up,
             down,
+            alt: false,
+        }
+    }
+
+    /// Totéž pro Alt+šipky; samotné šipky propustí.
+    pub(super) fn with_alt(
+        content: impl Into<Element<'a, Message>>,
+        up: Option<Message>,
+        down: Option<Message>,
+    ) -> Self {
+        Self {
+            alt: true,
+            ..Self::new(content, up, down)
         }
     }
 }
@@ -644,7 +712,12 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Arrows<'_> {
             Key::Named(Named::ArrowDown) => &self.down,
             _ => return,
         };
-        if shell.is_event_captured() || !plain(*modifiers) {
+        let held = if self.alt {
+            modifiers.alt() && !modifiers.control() && !modifiers.logo()
+        } else {
+            plain(*modifiers)
+        };
+        if shell.is_event_captured() || !held {
             return;
         }
         let mut focus = HasFocus(false);
@@ -721,7 +794,7 @@ impl<'a> From<Arrows<'a>> for Element<'a, Message> {
     }
 }
 
-/// Obal zašedlého textového pole. `text_input` bez `on_input` se jinak dál hlásí jako prvek
+/// Obal zašedlého ovládacího prvku: klik ani Tab na něj nejde. Hlavně kvůli poli: `text_input` bez `on_input` se jinak dál hlásí jako prvek
 /// s fokusem a klik mu ho dá, i když do něj psát nejde. Obal je kolem pole pořád (`off` říká,
 /// jestli je zašedlé), aby pole při změně nepřišlo o svůj stav.
 pub(super) struct Inert<'a> {
@@ -838,6 +911,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Inert<'_> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
+        if self.off {
+            return mouse::Interaction::default();
+        }
         self.content.as_widget().mouse_interaction(
             &tree.children[0],
             layout,
@@ -867,6 +943,27 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Inert<'_> {
             viewport,
         );
     }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        // Zašedlý prvek nabídku neukáže.
+        if self.off {
+            return None;
+        }
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 impl<'a> From<Inert<'a>> for Element<'a, Message> {
@@ -878,12 +975,22 @@ impl<'a> From<Inert<'a>> for Element<'a, Message> {
 /// Rozbalovací nabídka ovládaná myší i klávesnicí. Vypadá jako `pick_list` (stejné styly
 /// i seznam), ten ale klávesnicí otevřít ani procházet nejde.
 ///
+/// Nabídka s hledáním (`search`) po otevření bere psaní: ukazuje jen položky, které obsahují
+/// všechna napsaná slova, a po [`MENU_ROWS`] se posouvá šipkami i kolečkem.
+///
 /// Esc vyřizuje aplikace (`escape_step`): zvýší `epoch` a nabídka se zavře beze změny.
 pub(super) struct Select<'a, T> {
     id: Id,
     options: Vec<T>,
     selected: Option<T>,
     on_select: Box<dyn Fn(T) -> Message + 'a>,
+    search: Option<Search<'a, T>>,
+    /// Řádky otevřené nabídky.
+    shown: Vec<Shown<T>>,
+    /// Výběr nabídku nezavře (zaškrtává se víc položek).
+    stay: bool,
+    /// Tab na nabídku dojde až za prvkem, který je po ní.
+    late: bool,
     epoch: usize,
     font: Font,
     size: f32,
@@ -891,6 +998,37 @@ pub(super) struct Select<'a, T> {
     style: pick_list::StyleFn<'a, iced::Theme>,
     menu_style: menu::StyleFn<'a, iced::Theme>,
 }
+
+/// Řádek otevřené nabídky: položka a popisek zkrácený na šířku nabídky. Bez položky je to jen
+/// sdělení, že hledání nic nenašlo.
+#[derive(Clone)]
+struct Shown<T> {
+    option: Option<T>,
+    label: String,
+}
+
+impl<T> std::fmt::Display for Shown<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// Položka z textu, který uživatel napsal do hledání.
+type Custom<'a, T> = Box<dyn Fn(&str) -> Option<T> + 'a>;
+
+/// Hledání psaním v nabídce [`Select`].
+struct Search<'a, T> {
+    /// Položky za `options`; může jich být hodně, proto se nekopírují.
+    more: &'a [T],
+    /// Položka z napsaného textu, který v nabídce není; `None` = jiné než známé vybrat nejde.
+    custom: Custom<'a, T>,
+    width: f32,
+}
+
+/// Kolik řádků má nabídka s hledáním.
+const MENU_ROWS: usize = 9;
+/// Nejširší nabídka s hledáním; delší cesty se zkrátí uprostřed.
+const MENU_MAX: f32 = 520.0;
 
 /// Stav nabídky.
 struct SelectState {
@@ -901,6 +1039,12 @@ struct SelectState {
     hovered: Option<usize>,
     epoch: usize,
     status: Option<pick_list::Status>,
+    /// Napsaný text, pořadí položek, které mu odpovídají, a první viditelná z nich.
+    query: String,
+    matches: Vec<usize>,
+    offset: Cell<usize>,
+    /// Šířka otevřené nabídky s hledáním: podle nejdelšího řádku, který už ukázala.
+    menu_width: f32,
 }
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -909,6 +1053,82 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
     fn position(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.options.iter().position(|option| option == selected)
+    }
+
+    /// Položka nabídky s hledáním.
+    fn option(&self, index: usize) -> Option<&T> {
+        let more = self.search.as_ref().map_or(&[][..], |search| search.more);
+        self.options
+            .get(index)
+            .or_else(|| more.get(index.checked_sub(self.options.len())?))
+    }
+
+    /// Nabídka s hledáním: vybere položky podle napsaného textu a ukáže začátek, nebo vybranou.
+    fn find(&self, state: &mut SelectState) {
+        if self.search.is_none() {
+            return;
+        }
+        state.matches = self.matching(&state.query);
+        let idle = state.query.trim().is_empty();
+        let selected = idle.then_some(self.selected.as_ref()).flatten();
+        let at = selected.and_then(|selected| {
+            let mut matches = state.matches.iter();
+            matches.position(|index| self.option(*index) == Some(selected))
+        });
+        state.offset.set(0);
+        state.hovered = None;
+        self.point(state, at.unwrap_or(0));
+    }
+
+    /// Pořadí položek, které obsahují všechna slova dotazu.
+    fn matching(&self, query: &str) -> Vec<usize> {
+        let query = samar_core::fold_text(query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let more = self.search.as_ref().map_or(&[][..], |search| search.more);
+        self.options
+            .iter()
+            .chain(more)
+            .enumerate()
+            .filter(|(_, option)| {
+                words.is_empty() || {
+                    let label = samar_core::fold_text(&option.to_string());
+                    words.iter().all(|word| label.contains(word))
+                }
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Kolik řádků nabídka s hledáním má: nalezené a případně napsaný text jako nová položka.
+    fn rows(&self, state: &SelectState) -> usize {
+        state.matches.len() + usize::from(self.custom(state).is_some())
+    }
+
+    /// Nová položka z napsaného textu, pokud v nabídce ještě není.
+    fn custom(&self, state: &SelectState) -> Option<T> {
+        let query = state.query.trim();
+        let search = self.search.as_ref().filter(|_| !query.is_empty())?;
+        let exists = state.matches.iter().any(|index| {
+            self.option(*index)
+                .is_some_and(|option| option.to_string() == query)
+        });
+        if exists { None } else { (search.custom)(query) }
+    }
+
+    fn row(&self, state: &SelectState, index: usize) -> Option<T> {
+        match state.matches.get(index) {
+            Some(option) => self.option(*option).cloned(),
+            None if index == state.matches.len() => self.custom(state),
+            None => None,
+        }
+    }
+
+    /// Zvýrazní řádek `index` nabídky s hledáním a posune ji, ať je vidět.
+    fn point(&self, state: &mut SelectState, index: usize) {
+        let offset = state.offset.get().min(index);
+        let offset = offset.max((index + 1).saturating_sub(MENU_ROWS));
+        state.offset.set(offset);
+        state.hovered = Some(index - offset);
     }
 
     fn line_height(&self) -> f32 {
@@ -934,6 +1154,12 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
     fn open(&self, state: &mut SelectState, shell: &mut Shell<'_, Message>) {
         state.open.set(true);
         state.hovered = self.position();
+        state.query.clear();
+        state.menu_width = 0.0;
+        self.find(state);
+        if self.search.is_some() {
+            shell.invalidate_layout();
+        }
         shell.publish(Message::Settings(SettingsMessage::Menu(true)));
         shell.capture_event();
     }
@@ -949,9 +1175,27 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
         &self,
         state: &mut SelectState,
         key: &Key,
+        typed: &str,
         repeat: bool,
         shell: &mut Shell<'_, Message>,
     ) {
+        if state.open.get() && self.search.is_some() {
+            let edited = if matches!(key, Key::Named(Named::Backspace)) {
+                state.query.pop().is_some()
+            } else {
+                state.query.push_str(typed);
+                !typed.is_empty()
+            };
+            if edited {
+                self.find(state);
+                shell.invalidate_layout();
+                shell.request_redraw();
+            }
+            if edited || matches!(key, Key::Named(Named::Backspace)) {
+                shell.capture_event();
+                return;
+            }
+        }
         if activates(key) && repeat {
             shell.capture_event();
             return;
@@ -962,8 +1206,16 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             }
             return;
         }
-        let last = self.options.len().saturating_sub(1);
-        let target = match (key, state.hovered) {
+        let searching = self.search.is_some();
+        let count = if searching {
+            self.rows(state)
+        } else {
+            self.options.len()
+        };
+        let last = count.saturating_sub(1);
+        // Zvýrazněný řádek je v nabídce s hledáním počítaný od prvního viditelného.
+        let hovered = state.hovered.map(|index| index + state.offset.get());
+        let target = match (key, hovered) {
             (Key::Named(Named::ArrowDown), Some(index)) => (index + 1).min(last),
             (Key::Named(Named::ArrowUp), Some(index)) => index.saturating_sub(1).min(last),
             (Key::Named(Named::ArrowDown | Named::Home), _) => 0,
@@ -971,10 +1223,17 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
             (key, hovered) => {
                 if activates(key) {
                     // Potvrzení dosavadní hodnoty nic nezapisuje.
-                    match hovered.and_then(|index| self.options.get(index)) {
-                        Some(option) if self.selected.as_ref() != Some(option) => {
-                            state.open.set(false);
-                            shell.publish((self.on_select)(option.clone()));
+                    let option = hovered.and_then(|index| {
+                        if searching {
+                            self.row(state, index)
+                        } else {
+                            self.options.get(index).cloned()
+                        }
+                    });
+                    match option {
+                        Some(option) if self.selected.as_ref() != Some(&option) => {
+                            state.open.set(self.stay);
+                            shell.publish((self.on_select)(option));
                             shell.capture_event();
                         }
                         _ => Self::close(state, shell),
@@ -983,7 +1242,11 @@ impl<T: Clone + ToString + PartialEq> Select<'_, T> {
                 return;
             }
         };
-        state.hovered = Some(target);
+        if searching {
+            self.point(state, target);
+        } else {
+            state.hovered = Some(target);
+        }
         shell.request_redraw();
         shell.capture_event();
     }
@@ -1004,6 +1267,10 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             hovered: None,
             epoch: self.epoch,
             status: None,
+            query: String::new(),
+            matches: Vec::new(),
+            offset: Cell::new(0),
+            menu_width: 0.0,
         })
     }
 
@@ -1012,6 +1279,15 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         if state.focus.retarget(&self.id) || state.epoch != self.epoch {
             state.open.set(false);
             state.epoch = self.epoch;
+        }
+        // Výběr změnil položky nabídky, která zůstala otevřená: zvýrazněný řádek se nehne.
+        if self.stay && state.open.get() && self.search.is_some() {
+            state.matches = self.matching(&state.query);
+            let rows = self.rows(state);
+            let offset = state.offset.get().min(rows.saturating_sub(MENU_ROWS));
+            state.offset.set(offset);
+            let last = (rows - offset).saturating_sub(1);
+            state.hovered = state.hovered.map(|index| index.min(last));
         }
     }
 
@@ -1026,6 +1302,15 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         limits: &layout::Limits,
     ) -> layout::Node {
         let height = self.line_height();
+        // Dlouhý seznam se kvůli šířce neměří, má ji pevnou.
+        if let Some(search) = &self.search {
+            let size = Size::new(search.width, height + self.padding.y());
+            return layout::Node::new(limits.max_width(search.width).resolve(
+                Length::Fill,
+                Length::Shrink,
+                size,
+            ));
+        }
         let widest = self
             .options
             .iter()
@@ -1054,7 +1339,11 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         operation: &mut dyn Operation,
     ) {
         let state = tree.state.downcast_mut::<SelectState>();
-        state.focus.report(true, layout.bounds(), operation);
+        if let Some(selected) = &self.selected {
+            operation.text(None, layout.bounds(), &selected.to_string());
+        }
+        let step = if self.late { Step::Late } else { Step::Yes };
+        state.focus.report(step, layout.bounds(), operation);
     }
 
     fn update(
@@ -1080,6 +1369,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             key,
             modifiers,
             repeat,
+            text,
             ..
         }) = event
             && state.focus.focused
@@ -1087,7 +1377,13 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             && plain(*modifiers)
         {
             state.focus.show(key, true, shell);
-            self.key(state, key, *repeat, shell);
+            let typed: String = match (text, key) {
+                (Some(text), _) => text.chars().filter(|c| !c.is_control()).collect(),
+                (None, Key::Character(text)) => text.to_string(),
+                (None, Key::Named(Named::Space)) => " ".to_owned(),
+                _ => String::new(),
+            };
+            self.key(state, key, &typed, *repeat, shell);
         }
         // Fokus má stejný rámeček jako otevřená nabídka a textové pole.
         let status = if state.open.get() || (state.focus.focused && state.focus.visible) {
@@ -1164,7 +1460,33 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             look.handle_color,
             *viewport,
         );
-        if let Some(selected) = &self.selected {
+        if self.search.is_some() {
+            // Dlouhá cesta se zkrátí uprostřed, celá je v bublině.
+            let room = Size::new(bounds.width - self.padding.x() - self.size, height);
+            let (label, color) = if !state.open.get() {
+                let label = self.selected.as_ref().map(ToString::to_string);
+                let label = label.unwrap_or_default();
+                let label = ellipsize_middle(&label, self.font, self.size, room.width);
+                (label, look.text_color)
+            } else if state.query.is_empty() {
+                let count = state.matches.len();
+                (format!("Piš a hledej ({count})…"), look.placeholder_color)
+            } else {
+                (format!("{}▏", state.query), look.text_color)
+            };
+            let origin = Point::new(bounds.x + self.padding.left, bounds.center_y());
+            let clip = Rectangle::new(
+                Point::new(origin.x, bounds.y),
+                Size::new(room.width, bounds.height),
+            );
+            if let Some(clip) = clip.intersection(viewport) {
+                let label = text::Text {
+                    wrapping: text::Wrapping::None,
+                    ..self.text(label, room)
+                };
+                renderer.fill_text(label, origin, color, clip);
+            }
+        } else if let Some(selected) = &self.selected {
             let room = Size::new(bounds.width - self.padding.x(), height);
             renderer.fill_text(
                 self.text(selected.to_string(), room),
@@ -1188,30 +1510,81 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
             return None;
         }
         let bounds = layout.bounds();
-        let on_select = &self.on_select;
+        let position = layout.position() + translation;
+        let rows = self.search.as_ref().map(|_| self.rows(state));
+        let items: Vec<T> = match rows {
+            Some(rows) => {
+                let first = state.offset.get();
+                (first..rows.min(first + MENU_ROWS))
+                    .filter_map(|index| self.row(state, index))
+                    .collect()
+            }
+            None => self.options.clone(),
+        };
+        let mut labels: Vec<String> = items.iter().map(ToString::to_string).collect();
+        let mut place = (position, bounds.width);
+        if rows.is_some() {
+            // Nabídka je širší než pole, jen když má co ukázat; doleva, vpravo je kraj okna.
+            let widest = labels
+                .iter()
+                .map(|label| text_width(label, self.font, self.size))
+                .fold(0.0, f32::max);
+            let wanted = (widest + self.padding.x() + 4.0).min(MENU_MAX);
+            state.menu_width = state.menu_width.max(wanted).max(bounds.width);
+            let width = state
+                .menu_width
+                .min((viewport.width - 16.0).max(bounds.width));
+            let right = viewport.x + viewport.width - 8.0;
+            place = (
+                Point::new(position.x.min(right - width).max(viewport.x), position.y),
+                width,
+            );
+            let room = width - self.padding.x();
+            labels = ellipsize_rows(&labels, self.font, self.size, room);
+        }
+        self.shown = items
+            .into_iter()
+            .map(Some)
+            .zip(labels)
+            .map(|(option, label)| Shown { option, label })
+            .collect();
+        if rows == Some(0) {
+            self.shown.push(Shown {
+                option: None,
+                label: "Nic neodpovídá".to_owned(),
+            });
+        }
+        let (position, width) = place;
+        let (on_select, selected, stay) = (&self.on_select, &self.selected, self.stay);
         let open = &state.open;
+        let scroll = rows.map(|rows| (&state.offset, rows.saturating_sub(MENU_ROWS)));
         let menu = menu::Menu::new(
             &mut state.menu,
-            &self.options,
+            &self.shown,
             &mut state.hovered,
-            move |option| {
-                open.set(false);
-                on_select(option)
+            move |row: Shown<T>| match row.option {
+                Some(option) => {
+                    open.set(stay && selected.as_ref() != Some(&option));
+                    on_select(option)
+                }
+                None => {
+                    open.set(false);
+                    Message::Settings(SettingsMessage::Menu(false))
+                }
             },
             None,
             &self.menu_style,
         )
-        .width(bounds.width)
+        .width(width)
         .padding(self.padding)
         .font(self.font)
         .text_size(self.size);
-        let menu = menu.overlay(
-            layout.position() + translation,
-            *viewport,
-            bounds.height,
-            Length::Shrink,
-        );
-        Some(overlay::Element::new(Box::new(Dismiss { menu, open })))
+        let menu = menu.overlay(position, *viewport, bounds.height, Length::Shrink);
+        Some(overlay::Element::new(Box::new(Dismiss {
+            menu,
+            open,
+            scroll,
+        })))
     }
 }
 
@@ -1220,6 +1593,8 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
 struct Dismiss<'a> {
     menu: overlay::Element<'a, Message, iced::Theme, iced::Renderer>,
     open: &'a Cell<bool>,
+    /// První viditelný řádek nabídky s hledáním a kam nejdál jde.
+    scroll: Option<(&'a Cell<usize>, usize)>,
 }
 
 impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Dismiss<'_> {
@@ -1260,6 +1635,26 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Dismiss<'_> {
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
+        if let (Some((offset, last)), Event::Mouse(mouse::Event::WheelScrolled { delta })) =
+            (self.scroll, event)
+            && cursor.is_over(layout.bounds())
+        {
+            let up = match delta {
+                mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => *y,
+            };
+            let now = offset.get();
+            let next = if up > 0.0 {
+                now.saturating_sub(1)
+            } else {
+                (now + 1).min(last)
+            };
+            if up != 0.0 && next != now {
+                offset.set(next);
+                shell.request_redraw();
+            }
+            shell.capture_event();
+            return;
+        }
         self.menu
             .as_overlay_mut()
             .update(event, layout, cursor, renderer, clipboard, shell);
@@ -1307,14 +1702,17 @@ pub(super) struct DialogFocus {
     /// Posuvná plocha, do které vede následující průchod, a ta, ve které průchod je.
     ahead: Option<Scroller>,
     scroller: Option<Scroller>,
-    /// Následující prvek s fokusem je zastávka, ne textové pole; `true` = zastaví se na ní Tab.
-    mark: Option<bool>,
+    /// Následující prvek s fokusem je zastávka, ne textové pole: zastaví se na ní Tab a má na ni
+    /// dojít až za dalším prvkem?
+    mark: Option<(bool, bool)>,
     /// Prvky dialogu, které už průchod viděl.
     seen: Vec<Seen>,
     focused: Option<usize>,
     reveal: Option<(Id, f32)>,
     /// Fokus se přesouvá bez rámečku (naposled se klikalo myší).
     quiet: bool,
+    /// Odkud krokovat, když fokus nic nemá.
+    from: Option<Id>,
 }
 
 /// Prvek dialogu, který může mít fokus.
@@ -1325,6 +1723,8 @@ struct Seen {
     stop: bool,
     /// Zastaví se na něm Tab?
     step: bool,
+    /// Dojde na něj Tab až za následujícím prvkem?
+    late: bool,
     /// Je na stránce, ne v navigaci ani v hlavičce?
     body: bool,
 }
@@ -1365,7 +1765,14 @@ impl DialogFocus {
             focused: None,
             reveal: None,
             quiet: false,
+            from: None,
         }
+    }
+
+    /// Prvek, od kterého se krokuje, když ho mezitím přestavba okna o fokus připravila.
+    pub(super) fn from(mut self, id: Option<Id>) -> Self {
+        self.from = id;
+        self
     }
 
     /// Přesun nevyvolala klávesnice: zastávka dostane fokus bez rámečku.
@@ -1386,6 +1793,16 @@ impl DialogFocus {
     /// Totéž v dotazu nad Nastavením.
     pub(super) fn step_in_prompt(back: bool) -> Self {
         Self::new(prompt_dialog_id(), Pass::Step(back))
+    }
+
+    /// Zjistí, co má fokus v právě otevřeném dotazu; prvky mimo něj fokus ztratí.
+    pub(super) fn look_in_prompt() -> Self {
+        Self::new(prompt_dialog_id(), Pass::Keep)
+    }
+
+    /// Totéž v jiném ohraničeném místě okna (pruh konfliktu s diskem).
+    pub(super) fn step_in(place: Id, back: bool) -> Self {
+        Self::new(place, Pass::Step(back))
     }
 
     pub(super) fn go(id: Id) -> Self {
@@ -1417,15 +1834,26 @@ impl DialogFocus {
     fn target(&self) -> Option<usize> {
         let count = self.seen.len();
         let steps = |index: &usize| self.seen.get(*index).is_some_and(|seen| seen.step);
+        let start = self
+            .focused
+            .or_else(|| self.from.as_ref().and_then(|id| self.position(id)));
         match &self.pass {
             Pass::Keep | Pass::Move(_) => None,
-            Pass::Step(false) => {
-                let from = self.focused.map_or(0, |index| index + 1);
-                (from..count).chain(0..from).find(steps)
-            }
-            Pass::Step(true) => {
-                let from = self.focused.unwrap_or(count);
-                (0..from).rev().chain((from..count).rev()).find(steps)
+            Pass::Step(back) => {
+                let mut order: Vec<usize> = (0..count).collect();
+                for index in 1..count {
+                    if self.seen[index - 1].late {
+                        order.swap(index - 1, index);
+                    }
+                }
+                let start = start.and_then(|at| order.iter().position(|index| *index == at));
+                if *back {
+                    order.rotate_left(start.unwrap_or(0));
+                    order.into_iter().rev().find(|index| steps(index))
+                } else {
+                    order.rotate_left(start.map_or(0, |at| at + 1));
+                    order.into_iter().find(|index| steps(index))
+                }
             }
             Pass::Go { id, page } => id.as_ref().and_then(|id| self.position(id)).or_else(|| {
                 self.seen
@@ -1442,6 +1870,22 @@ impl DialogFocus {
                     .chain(before)
                     .find_map(|id| self.position(id).filter(steps))
             }),
+        }
+    }
+
+    fn report(&self) -> FocusReport {
+        FocusReport {
+            at: self
+                .focused
+                .and_then(|index| self.seen.get(index))
+                .filter(|seen| seen.stop)
+                .and_then(|seen| seen.id.clone()),
+            order: self
+                .seen
+                .iter()
+                .filter_map(|seen| seen.id.clone())
+                .collect(),
+            prompt: self.dialog == prompt_dialog_id(),
         }
     }
 
@@ -1511,7 +1955,7 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
     fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn std::any::Any) {
         self.mark = state.downcast_mut::<StopMark>().map(|mark| {
             mark.quiet = self.quiet;
-            mark.step
+            (mark.step, mark.late)
         });
     }
 
@@ -1527,7 +1971,8 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
         self.seen.push(Seen {
             id: id.cloned(),
             stop: mark.is_some(),
-            step: mark.unwrap_or(true),
+            step: mark.is_none_or(|(step, _)| step),
+            late: mark.is_some_and(|(_, late)| late),
             body: self
                 .scroller
                 .as_ref()
@@ -1551,22 +1996,13 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
                 Some(target) => Outcome::Chain(Box::new(
                     Self::new(self.dialog.clone(), Pass::Move(target)).quiet(self.quiet),
                 )),
+                None if self.dialog == prompt_dialog_id() => Outcome::Some(T::from(self.report())),
                 None => Outcome::None,
             };
         }
         // Dotaz nad Nastavením kruh okna nemění: po zavření se fokus vrátí, kde byl.
-        let report = (self.dialog == dialog_id()).then(|| FocusReport {
-            at: self
-                .focused
-                .and_then(|index| self.seen.get(index))
-                .filter(|seen| seen.stop)
-                .and_then(|seen| seen.id.clone()),
-            order: self
-                .seen
-                .iter()
-                .filter_map(|seen| seen.id.clone())
-                .collect(),
-        });
+        let reports = self.dialog == dialog_id() || self.dialog == prompt_dialog_id();
+        let report = reports.then(|| self.report());
         match (&self.reveal, report) {
             (Some((id, offset)), report) => Outcome::Chain(Box::new(Reveal {
                 id: id.clone(),
@@ -1578,7 +2014,6 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
         }
     }
 }
-
 /// Posune plochu k prvku, který dostal fokus, a pak o něm dá vědět.
 struct Reveal {
     id: Id,
@@ -1676,23 +2111,72 @@ impl Samar {
             .into()
     }
 
-    /// Je otevřený dotaz nad Nastavením? Dotaz na neuložené údaje dobíhá i po jeho zavření.
-    pub(crate) fn prompt_over_settings(&self) -> bool {
-        self.prompt.as_ref().is_some_and(|prompt| {
-            self.settings.is_some() || matches!(prompt, Prompt::UnsavedSettings { .. })
+    /// Je nahoře dotaz nebo dialog s poli (úkol, šablona, vlastnosti, import, vstup skriptu)?
+    pub(super) fn dialog_on_top(&self) -> bool {
+        self.overlay.is_none()
+            && self.menu.is_none()
+            && self.editor_menu.is_none()
+            && self.overlay_open()
+    }
+
+    /// Který dotaz nebo dialog je nahoře: změna znamená, že se otevřel jiný.
+    pub(super) fn dialog_kind(&self) -> Option<(Option<std::mem::Discriminant<Prompt>>, usize)> {
+        let form = [
+            self.template_dialog.is_some(),
+            self.script_input.is_some(),
+            self.meta_edit.is_some(),
+            self.importer.is_some(),
+            self.task_dialog.is_some(),
+        ];
+        self.dialog_on_top().then(|| {
+            (
+                self.prompt.as_ref().map(std::mem::discriminant),
+                form.iter().position(|open| *open).unwrap_or(form.len()),
+            )
         })
     }
 
-    /// Tab a šipky do stran v dotazu krouží mezi jeho tlačítky.
+    /// Enter mimo pole a tlačítka: potvrdí dialog s poli. Dotazy s tlačítky řeší
+    /// [`Samar::prompt_enter`].
+    pub(super) fn dialog_submit(&self) -> Option<Message> {
+        if !self.dialog_on_top() || self.form_menu {
+            return None;
+        }
+        if let Some(prompt) = &self.prompt {
+            return match prompt {
+                Prompt::Style { .. } => Some(Message::PromptCancel),
+                _ => Some(Message::PromptSubmit),
+            };
+        }
+        if self.settings.is_some() {
+            None
+        } else if self.template_dialog.is_some() {
+            Some(Message::Template(TemplateMessage::Accept))
+        } else if self.script_input.is_some() {
+            Some(Message::Script(ScriptMessage::Submit))
+        } else if self.meta_edit.is_some() {
+            Some(Message::MetaEdit(MetaEditMessage::Run))
+        } else if self.importer.is_some() {
+            Some(Message::Import(ImportMessage::Run))
+        } else {
+            Some(Message::TaskDialog(DialogMessage::Save))
+        }
+    }
+
+    /// Tab a šipky do stran v dotazu nebo dialogu krouží mezi jeho poli a tlačítky.
     pub(super) fn settings_prompt_key(
         &self,
         key: &Key,
         modifiers: Modifiers,
         handled: bool,
     ) -> Option<Task<Message>> {
-        let asking = self.prompt_enter().is_some();
-        if !(asking || self.prompt_over_settings()) || self.overlay.is_some() || !plain(modifiers) {
+        if !self.dialog_on_top() || !plain(modifiers) {
             return None;
+        }
+        // Otevřený rozbalovací seznam si klávesy nechává, dokud ho Esc nezavře.
+        if self.form_menu {
+            let tab = matches!(key, Key::Named(Named::Tab));
+            return tab.then(Task::none);
         }
         let back = match key {
             Key::Named(Named::Tab) => modifiers.shift(),
@@ -1709,14 +2193,57 @@ impl Samar {
         content: Element<'a, Message>,
         message: Message,
     ) -> Element<'a, Message> {
-        let id = Id::from(format!("settings-prompt-{message:?}"));
-        self.bare_stop(id, content)
+        self.bare_stop(prompt_stop_id(&message), content)
             .on_activate(Some(message))
-            .untracked()
+            .in_prompt()
             .into()
     }
 
-    /// Rozbalovací nabídka Nastavení.
+    /// Textový odkaz dialogu v kruhu fokusu.
+    pub(super) fn prompt_link<'a>(
+        &'a self,
+        label: &str,
+        active: bool,
+        message: Message,
+    ) -> Element<'a, Message> {
+        self.prompt_stop(self.link_small(label, active, message.clone()), message)
+    }
+
+    /// Rozbalovací nabídka dialogu v kruhu fokusu.
+    pub(super) fn form_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        name: impl std::fmt::Display,
+        options: Vec<T>,
+        selected: T,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        self.select(
+            stop_id("form", name),
+            self.form_epoch,
+            options,
+            Some(selected),
+            on_select,
+        )
+    }
+
+    /// Malá nabídka v hlavičce vlastnosti postranního panelu. Tab na ni dojde až za hodnotou,
+    /// která je pod ní.
+    pub(super) fn compact_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        options: Vec<T>,
+        selected: T,
+        on_select: impl Fn(T) -> Message + 'a,
+    ) -> Element<'a, Message> {
+        let epoch = self.form_epoch;
+        let mut select = self.build_select(id, epoch, options, Some(selected), on_select, None);
+        select.size = style::small_size(self.theme.font.size);
+        select.padding = [2, 6].into();
+        select.late = true;
+        select.into()
+    }
+
+    /// Rozbalovací nabídka Nastavení nebo dialogu.
     pub(super) fn select<'a, T: Clone + ToString + PartialEq + 'a>(
         &self,
         id: Id,
@@ -1725,6 +2252,43 @@ impl Samar {
         selected: Option<T>,
         on_select: impl Fn(T) -> Message + 'a,
     ) -> Element<'a, Message> {
+        self.build_select(id, epoch, options, selected, on_select, None)
+            .into()
+    }
+
+    /// Nabídka s hledáním psaním: `head` a za nimi `more`; text, který v ní není, vybere jako
+    /// novou položku `custom`. Se `stay` zůstane po výběru otevřená.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn search_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        epoch: usize,
+        head: Vec<T>,
+        more: &'a [T],
+        selected: Option<T>,
+        custom: impl Fn(&str) -> Option<T> + 'a,
+        on_select: impl Fn(T) -> Message + 'a,
+        stay: bool,
+    ) -> Element<'a, Message> {
+        let search = Search {
+            more,
+            custom: Box::new(custom),
+            width: 260.0,
+        };
+        let mut select = self.build_select(id, epoch, head, selected, on_select, Some(search));
+        select.stay = stay;
+        select.into()
+    }
+
+    fn build_select<'a, T: Clone + ToString + PartialEq + 'a>(
+        &self,
+        id: Id,
+        epoch: usize,
+        options: Vec<T>,
+        selected: Option<T>,
+        on_select: impl Fn(T) -> Message + 'a,
+        search: Option<Search<'a, T>>,
+    ) -> Select<'a, T> {
         let theme = self.theme.clone();
         let menu_theme = self.theme.clone();
         Select {
@@ -1732,6 +2296,10 @@ impl Samar {
             options,
             selected,
             on_select: Box::new(on_select),
+            search,
+            shown: Vec::new(),
+            stay: false,
+            late: false,
             epoch,
             font: self.ui_font.font,
             size: self.theme.font.size,
@@ -1739,7 +2307,6 @@ impl Samar {
             style: Box::new(move |_, status| style::select(&theme, status)),
             menu_style: Box::new(move |_| style::select_menu(&menu_theme)),
         }
-        .into()
     }
 }
 
@@ -1774,7 +2341,7 @@ mod tests {
         let after = |focused, visible, quiet| {
             let mut stop = Focus::new(&Id::new("prvek"));
             (stop.focused, stop.visible) = (focused, visible);
-            stop.report(true, bounds, &mut Give { quiet });
+            stop.report(Step::Yes, bounds, &mut Give { quiet });
             assert!(stop.focused);
             stop.visible
         };

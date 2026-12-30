@@ -42,9 +42,9 @@ impl Samar {
         let context = match &state.context {
             Some(context) => match &context.selection {
                 Some(selection) => format!(
-                    "Kontext: {} (výběr {} znaků; odpověď ho může nahradit)",
+                    "Kontext: {} (výběr {}; odpověď ho může nahradit)",
                     context.note,
-                    selection.chars().count()
+                    super::bars::plural(selection.chars().count(), "znak", "znaky", "znaků")
                 ),
                 None => format!("Kontext: {}", context.note),
             },
@@ -109,6 +109,7 @@ impl Samar {
         }
 
         let input = text_input("Zadání pro agenta…", &state.prompt)
+            .style(style::input(&self.theme))
             .id(agent_input_id())
             .font(self.ui_font.font)
             .size(self.theme.font.size)
@@ -165,6 +166,7 @@ impl Samar {
             ));
         }
         let input = text_input("Název…", &state.query)
+            .style(style::input(&self.theme))
             .id(media_input_id())
             .font(self.ui_font.font)
             .size(self.theme.font.size)

@@ -7,21 +7,55 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::Path;
 
-use iced::widget::{checkbox, column, container, pick_list, row, text_input};
-use iced::{Element, Length, Padding};
+use iced::widget::{checkbox, column, container, row, text_input};
+use iced::{Element, Length, Padding, Task};
+use samar_core::{PropertyDraft, UiState};
 use samar_index::{Answer, Lookup, TagCount};
 use samar_md::{PropertyKind, PropertyValue, TextEdit};
 
+use super::focus_ring::{DialogFocus, stop_id};
+use super::leave::Leave;
 use super::links::Pending;
 use super::{Message, Samar};
+
+/// Id pole s hodnotou vlastnosti `key`.
+pub(super) fn property_id(key: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("property-{key}"))
+}
+
+/// Seznam vlastností: Tab v něm krouží mezi poli.
+fn properties_id() -> iced::widget::Id {
+    iced::widget::Id::new("properties")
+}
+
+/// Zaškrtávátko nebo výběr typu v panelu: Tab jde dál po vlastnostech, Escape zpět do textu.
+fn stop_in_panel(content: Element<'_, Message>) -> Element<'_, Message> {
+    let escape = Message::Meta(MetaMessage::Escape);
+    Leave::new(content, Message::Noop, escape, |back| {
+        Message::Meta(MetaMessage::Step(None, back))
+    })
+    .into()
+}
 
 /// Zpráva panelu metadat.
 #[derive(Debug, Clone)]
 pub(crate) enum MetaMessage {
-    /// Psaní do pole hodnoty vlastnosti (uloží se Enterem).
+    /// Psaní do pole hodnoty vlastnosti.
     Input(String, String),
+    /// Opuštění pole: uloží rozepsanou hodnotu.
     Submit(String),
+    /// Enter v poli: uloží hodnotu a vrátí klávesnici editoru.
+    Confirm(String),
+    /// Tab v poli: uloží hodnotu a přejde na další vlastnost, s `true` na předchozí.
+    Step(Option<String>, bool),
+    /// Escape v poli: vrátí původní hodnotu a klávesnici editoru.
+    Revert(String),
+    /// Escape v poli nové vlastnosti.
+    LeaveNew,
+    /// Escape na zaškrtávátku nebo výběru typu: zavře nabídku, jinak vrátí klávesnici editoru.
+    Escape,
     Check(String, bool),
     Kind(String, KindChoice),
     Remove(String),
@@ -61,12 +95,50 @@ const KINDS: [KindChoice; 5] = [
     KindChoice(PropertyKind::Checkbox),
 ];
 
+/// Hodnota typu `kind` z napsaného textu; `None`, když typu neodpovídá.
+fn parse(kind: PropertyKind, input: &str) -> Option<PropertyValue> {
+    let text = input.trim();
+    let known = ["", "true", "false"];
+    if kind == PropertyKind::Checkbox && !known.iter().any(|word| text.eq_ignore_ascii_case(word)) {
+        return None;
+    }
+    PropertyValue::from_input(kind, text)
+}
+
+/// Hodnota z poznámky převedená na typ `kind`; `None`, když by se převodem ztratila.
+fn converted(value: &PropertyValue, kind: PropertyKind) -> Option<PropertyValue> {
+    match kind {
+        PropertyKind::Text | PropertyKind::List => Some(value.convert(kind)),
+        _ => parse(kind, &value.as_text()),
+    }
+}
+
+/// Co hodnota, která neodpovídá typu, není.
+fn mismatch(kind: PropertyKind) -> &'static str {
+    match kind {
+        PropertyKind::Date => "Není datum ve tvaru RRRR-MM-DD",
+        PropertyKind::Checkbox => "Není true ani false",
+        _ => "Není číslo",
+    }
+}
+
+/// Rozepsaná hodnota vlastnosti a proč ji nejde uložit.
+#[derive(Debug, Default)]
+struct Draft {
+    text: String,
+    error: Option<String>,
+}
+
 /// Stav panelu metadat.
 #[derive(Debug, Default)]
 pub(crate) struct Meta {
-    /// Rozepsané hodnoty vlastností (klíč → text pole) a poznámka, ke které patří.
-    drafts: BTreeMap<String, String>,
-    drafts_note: String,
+    /// Rozepsané hodnoty vlastností podle poznámky a klíče. Neplatná hodnota tu čeká, i když
+    /// uživatel poznámku opustí.
+    drafts: BTreeMap<(String, String), Draft>,
+    /// Stav aplikace drží rozepsané hodnoty tohoto vaultu.
+    stored: bool,
+    /// Je otevřená nabídka typu některé vlastnosti?
+    pub(super) menu: bool,
     /// Název nové vlastnosti.
     new_key: String,
     /// Tagy vaultu s počtem poznámek.
@@ -149,23 +221,59 @@ impl Samar {
         }
     }
 
-    pub(super) fn meta_message(&mut self, message: MetaMessage) {
+    /// Zavře nabídku typu vlastnosti beze změny; `false` = žádná otevřená nebyla.
+    fn close_kind_menu(&mut self) -> bool {
+        let open = std::mem::take(&mut self.meta.menu);
+        if open {
+            self.form_epoch += 1;
+        }
+        open
+    }
+
+    pub(super) fn meta_message(&mut self, message: MetaMessage) -> Task<Message> {
+        let typing = matches!(message, MetaMessage::Input(..) | MetaMessage::NewKey(_));
+        let mut task = Task::none();
         match message {
-            MetaMessage::Input(key, value) => {
-                self.sync_drafts();
-                self.meta.drafts.insert(key, value);
+            MetaMessage::Input(key, text) => {
+                let draft = Draft { text, error: None };
+                self.meta.drafts.insert((self.draft_note(), key), draft);
             }
             MetaMessage::Submit(key) => self.submit_property(&key),
+            MetaMessage::Confirm(key) => {
+                self.submit_property(&key);
+                self.focus_active_editor();
+            }
+            MetaMessage::Step(key, back) => {
+                if let Some(key) = key {
+                    self.submit_property(&key);
+                }
+                self.close_kind_menu();
+                task = iced::advanced::widget::operate(DialogFocus::step_in(properties_id(), back));
+            }
+            MetaMessage::LeaveNew => self.focus_active_editor(),
+            MetaMessage::Escape => {
+                if !self.close_kind_menu() {
+                    self.focus_active_editor();
+                }
+            }
+            MetaMessage::Revert(key) => {
+                self.meta.drafts.remove(&(self.draft_note(), key));
+                self.focus_active_editor();
+            }
             MetaMessage::Check(key, checked) => {
                 self.write_property(&key, &PropertyValue::Checkbox(checked));
             }
-            MetaMessage::Kind(key, KindChoice(kind)) => self.change_kind(&key, kind),
+            MetaMessage::Kind(key, KindChoice(kind)) => {
+                // Výběr nabídku zavřel.
+                self.meta.menu = false;
+                self.change_kind(&key, kind);
+            }
             MetaMessage::Remove(key) => {
                 let text = self.editor.editor().text();
                 if let Some(edit) = samar_md::remove_property(&text, &key) {
                     self.apply_frontmatter_edit(&text, &edit);
                 }
-                self.meta.drafts.remove(&key);
+                self.meta.drafts.remove(&(self.draft_note(), key));
             }
             MetaMessage::NewKey(key) => self.meta.new_key = key,
             MetaMessage::Add => self.add_property(),
@@ -192,19 +300,100 @@ impl Samar {
             MetaMessage::RenameCancel => self.meta.renaming = None,
             MetaMessage::RenameSubmit => self.rename_selected_tag(),
         }
+        // Opravená nebo zahozená hodnota z minula se po pádu aplikace nesmí vrátit.
+        if self.meta.stored && !typing {
+            self.store_property_drafts();
+        }
+        task
     }
 
-    /// Rozepsané hodnoty patří k jedné poznámce; v jiné se zahodí.
-    fn sync_drafts(&mut self) {
-        let note = self
-            .workspace
+    /// Uloží rozepsané hodnoty vlastností do stavu aplikace (mimo vault), aby zavření okna
+    /// nezahodilo tu, kterou nejde zapsat do poznámky. Nic nehlásí a na nic nečeká.
+    pub(super) fn store_property_drafts(&mut self) {
+        let (Some(path), Some(vault)) = (self.ui_state_path.clone(), self.layout_key()) else {
+            return;
+        };
+        if self.meta.drafts.is_empty() && !self.meta.stored {
+            return;
+        }
+        let drafts: Vec<PropertyDraft> = self
+            .meta
+            .drafts
+            .iter()
+            .map(|((note, key), draft)| PropertyDraft {
+                note: note.clone(),
+                key: key.clone(),
+                text: draft.text.clone(),
+                error: draft.error.clone(),
+            })
+            .collect();
+        let mut state = UiState::load(&path);
+        if state.drafts.get(&vault).map_or(&[][..], Vec::as_slice) == drafts {
+            return;
+        }
+        self.meta.stored = !drafts.is_empty();
+        if drafts.is_empty() {
+            state.drafts.remove(&vault);
+        } else {
+            state.drafts.insert(vault, drafts);
+        }
+        let _ = state.save(&path);
+    }
+
+    /// Po otevření vaultu vrátí hodnoty vlastností, které minule nešlo uložit.
+    pub(super) fn load_property_drafts(&mut self) {
+        let (Some(path), Some(vault)) = (self.ui_state_path.clone(), self.layout_key()) else {
+            return;
+        };
+        let Some(drafts) = UiState::load(&path).drafts.remove(&vault) else {
+            return;
+        };
+        self.meta.stored = true;
+        for draft in drafts {
+            // Poznámka mezitím mohla zmizet.
+            if !Path::new(&vault).join(&draft.note).is_file() {
+                continue;
+            }
+            let (text, error) = (draft.text, draft.error);
+            self.meta
+                .drafts
+                .insert((draft.note, draft.key), Draft { text, error });
+        }
+    }
+
+    /// Poznámka, ke které patří rozepsané hodnoty panelu.
+    fn draft_note(&self) -> String {
+        self.workspace
             .as_ref()
             .and_then(|ws| ws.note())
             .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
-        if self.meta.drafts_note != note {
-            self.meta.drafts.clear();
-            self.meta.drafts_note = note;
+            .unwrap_or_default()
+    }
+
+    /// Rozepsaná hodnota vlastnosti otevřené poznámky a jestli u ní svítí chyba.
+    #[cfg(test)]
+    pub(super) fn property_draft(&self, key: &str) -> Option<(&str, bool)> {
+        let slot = (self.draft_note(), key.to_owned());
+        let draft = self.meta.drafts.get(&slot)?;
+        Some((draft.text.as_str(), draft.error.is_some()))
+    }
+
+    /// Uloží všechny rozepsané hodnoty otevřené poznámky: volá se, než uživatel poznámku nebo
+    /// panel opustí. Neplatné zůstanou rozepsané s chybou.
+    pub(super) fn commit_properties(&mut self) {
+        if self.meta.drafts.is_empty() {
+            return;
+        }
+        let note = self.draft_note();
+        let keys: Vec<String> = self
+            .meta
+            .drafts
+            .keys()
+            .filter(|(path, _)| *path == note)
+            .map(|(_, key)| key.clone())
+            .collect();
+        for key in keys {
+            self.submit_property(&key);
         }
     }
 
@@ -217,27 +406,40 @@ impl Samar {
     }
 
     fn submit_property(&mut self, key: &str) {
-        self.sync_drafts();
-        let Some(input) = self.meta.drafts.get(key).cloned() else {
+        let slot = (self.draft_note(), key.to_owned());
+        // V režimu čtení se text nemění, rozepsaná hodnota počká.
+        if !self.editor.is_editable() {
+            return;
+        }
+        let Some(input) = self.meta.drafts.get(&slot).map(|draft| draft.text.clone()) else {
             return;
         };
-        let current = self
+        // Vlastnost, která v poznámce mezitím není, rozepsaná hodnota znovu nezaloží. Novou
+        // zapisuje rovnou `add_property`.
+        let Some(entry) = self
             .editor
             .properties()
-            .and_then(|entries| entries.into_iter().find(|e| e.key == key));
-        let kind = current
-            .as_ref()
-            .map_or(PropertyKind::Text, |entry| self.kind_of(key, &entry.value));
-        match PropertyValue::from_input(kind, &input) {
+            .and_then(|entries| entries.into_iter().find(|e| e.key == key))
+        else {
+            return;
+        };
+        let kind = self.kind_of(key, &entry.value);
+        let before = converted(&entry.value, kind);
+        match parse(kind, &input) {
             Some(value) => {
-                self.write_property(key, &value);
-                self.meta.drafts.remove(key);
+                // Hodnota vrácená na původní nic nemění a nemá co přidat do historie úprav.
+                if before.as_ref() != Some(&value) {
+                    self.write_property(key, &value);
+                }
+                self.meta.drafts.remove(&slot);
+            }
+            None if before.is_none() && input.trim() == entry.value.as_text().trim() => {
+                self.meta.drafts.remove(&slot);
             }
             None => {
-                self.notice = Some(match kind {
-                    PropertyKind::Date => format!("„{input}“ není datum ve tvaru RRRR-MM-DD."),
-                    _ => format!("„{input}“ není číslo."),
-                });
+                if let Some(draft) = self.meta.drafts.get_mut(&slot) {
+                    draft.error = Some(format!("{}, neuloženo.", mismatch(kind)));
+                }
             }
         }
     }
@@ -251,6 +453,8 @@ impl Samar {
         self.apply_frontmatter_edit(&text, &edit);
     }
 
+    /// Změní typ vlastnosti v celém vaultu. Hodnota, kterou na něj převést nejde, zůstane
+    /// v poznámce, jak je; panel ji ukáže jako text s vysvětlením.
     fn change_kind(&mut self, key: &str, kind: PropertyKind) {
         if let Some(workspace) = &mut self.workspace
             && let Err(error) = workspace.set_property_kind(key, kind)
@@ -261,13 +465,14 @@ impl Samar {
             .editor
             .properties()
             .and_then(|entries| entries.into_iter().find(|e| e.key == key));
-        if let Some(entry) = current {
-            let converted = entry.value.convert(kind);
-            if converted != entry.value {
-                self.write_property(key, &converted);
-            }
+        if let Some(entry) = current
+            && let Some(converted) = converted(&entry.value, kind)
+            && converted != entry.value
+        {
+            self.write_property(key, &converted);
         }
-        self.meta.drafts.remove(key);
+        // Rozepsaná hodnota mohla být neplatná jen pro předchozí typ.
+        self.submit_property(key);
     }
 
     fn add_property(&mut self) {
@@ -344,13 +549,7 @@ impl Samar {
         let editable = self.editor.is_editable();
         let size = self.theme.font.size;
         let font = self.ui_font.font;
-        let note = self
-            .workspace
-            .as_ref()
-            .and_then(|ws| ws.note())
-            .map(|note| note.relative().to_owned())
-            .unwrap_or_default();
-        let drafts_valid = self.meta.drafts_note == note;
+        let note = self.draft_note();
         let mut list = column![].spacing(10);
         if entries.is_empty() {
             list = list.push(self.label("Poznámka nemá vlastnosti.", colors.muted));
@@ -358,21 +557,24 @@ impl Samar {
         for entry in entries {
             let key = entry.key.clone();
             let kind = self.kind_of(&key, &entry.value);
-            let value = entry.value.convert(kind);
+            let value = converted(&entry.value, kind);
+            let misfit = value
+                .is_none()
+                .then(|| format!("{}, zůstává jako text.", mismatch(kind)));
+            let value = value.unwrap_or_else(|| entry.value.convert(PropertyKind::Text));
             let mut header =
                 row![container(self.label(key.clone(), colors.accent)).width(Length::Fill)]
                     .spacing(6)
                     .align_y(iced::Alignment::Center);
             if editable {
                 let changed = key.clone();
-                header = header.push(
-                    pick_list(KINDS, Some(KindChoice(kind)), move |choice| {
-                        Message::Meta(MetaMessage::Kind(changed.clone(), choice))
-                    })
-                    .font(font)
-                    .text_size(size * 0.85)
-                    .padding([1, 4]),
+                let kinds = self.compact_select(
+                    stop_id("kind", &key),
+                    KINDS.to_vec(),
+                    KindChoice(kind),
+                    move |choice| Message::Meta(MetaMessage::Kind(changed.clone(), choice)),
                 );
+                header = header.push(stop_in_panel(kinds));
                 header = header.push(self.link(
                     "×".to_owned(),
                     false,
@@ -383,47 +585,79 @@ impl Samar {
                 (PropertyValue::Checkbox(checked), true) => {
                     let toggled = key.clone();
                     let theme = self.theme.clone();
-                    checkbox(*checked)
+                    let mark = checkbox(*checked)
                         .style(move |_, status| crate::style::checkbox(&theme, status))
-                        .on_toggle(move |on| Message::Meta(MetaMessage::Check(toggled.clone(), on)))
-                        .into()
+                        .on_toggle(move |on| {
+                            Message::Meta(MetaMessage::Check(toggled.clone(), on))
+                        });
+                    let flip = Message::Meta(MetaMessage::Check(key.clone(), !checked));
+                    let stop = self
+                        .bare_stop(property_id(&key), mark)
+                        .on_activate(Some(flip))
+                        .untracked();
+                    stop_in_panel(stop.into())
                 }
                 (_, false) => self.label(value.as_text(), colors.fg),
                 _ => {
-                    let shown = drafts_valid
-                        .then(|| self.meta.drafts.get(&key).cloned())
-                        .flatten()
-                        .unwrap_or_else(|| value.as_text());
+                    let draft = self.meta.drafts.get(&(note.clone(), key.clone()));
+                    let error = draft.map_or(misfit, |draft| draft.error.clone());
+                    let shown = draft.map_or_else(|| value.as_text(), |draft| draft.text.clone());
                     let placeholder = match kind {
                         PropertyKind::Date => "RRRR-MM-DD",
                         PropertyKind::Number => "číslo",
                         PropertyKind::List => "a, b, c",
                         _ => "prázdné",
                     };
-                    let (input, submit) = (key.clone(), key.clone());
-                    text_input(placeholder, &shown)
+                    let (input, theme) = (key.clone(), self.theme.clone());
+                    let invalid = error.is_some();
+                    let submit = Message::Meta(MetaMessage::Submit(key.clone()));
+                    let confirm = Message::Meta(MetaMessage::Confirm(key.clone()));
+                    let field = text_input(placeholder, &shown)
+                        .id(property_id(&key))
                         .font(font)
                         .size(size)
                         .on_input(move |text| {
                             Message::Meta(MetaMessage::Input(input.clone(), text))
                         })
-                        .on_submit(Message::Meta(MetaMessage::Submit(submit)))
+                        .on_submit(confirm)
+                        .style(move |_, status| {
+                            if invalid {
+                                crate::style::invalid_field(&theme, status)
+                            } else {
+                                crate::style::field(&theme, status)
+                            }
+                        });
+                    // Klik jinam hodnotu uloží, Escape ji vrátí, Tab jde na další vlastnost.
+                    let stepped = key.clone();
+                    let field = Leave::new(
+                        field,
+                        submit,
+                        Message::Meta(MetaMessage::Revert(key.clone())),
+                        move |back| Message::Meta(MetaMessage::Step(Some(stepped.clone()), back)),
+                    );
+                    column![field]
+                        .push(error.map(|error| self.label(error, colors.error)))
+                        .spacing(2)
                         .into()
                 }
             };
             list = list.push(column![header, field].spacing(2));
         }
         if editable {
-            list = list.push(
-                text_input("Nová vlastnost + Enter", &self.meta.new_key)
-                    .font(font)
-                    .size(size)
-                    .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
-                    .on_submit(Message::Meta(MetaMessage::Add)),
-            );
-            list = list.push(self.label("Hodnotu uloží Enter.", colors.muted));
+            let field = text_input("Nová vlastnost + Enter", &self.meta.new_key)
+                .style(crate::style::input(&self.theme))
+                .font(font)
+                .size(size)
+                .on_input(|key| Message::Meta(MetaMessage::NewKey(key)))
+                .on_submit(Message::Meta(MetaMessage::Add));
+            list = list.push(Leave::new(
+                field,
+                Message::Noop,
+                Message::Meta(MetaMessage::LeaveNew),
+                |back| Message::Meta(MetaMessage::Step(None, back)),
+            ));
         }
-        list.into()
+        container(list).id(properties_id()).into()
     }
 
     /// Strom tagů vaultu, poznámky vybraného tagu a jeho přejmenování.
@@ -485,6 +719,7 @@ impl Samar {
                     ));
                     detail = detail.push(
                         text_input("nový název", name)
+                            .style(crate::style::input(&self.theme))
                             .font(self.ui_font.font)
                             .size(self.theme.font.size)
                             .on_input(|name| Message::Meta(MetaMessage::RenameInput(name)))
@@ -528,6 +763,49 @@ impl Samar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn drafts_stay_in_the_vault_they_were_written_in() {
+        const NOTE: &str = "---\ntermin: 2026-01-01\nstav: nový\n---\ntext\n";
+        let first = vault_dir(&[("a.md", NOTE)]);
+        let second = vault_dir(&[("a.md", NOTE)]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(first.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let input = |app: &mut Samar, key: &str, value: &str| {
+            let _ = app.update(Message::Meta(MetaMessage::Input(key.into(), value.into())));
+        };
+        input(&mut app, "stav", "hotový");
+        input(&mut app, "termin", "nesmysl");
+        assert!(app.property_draft("termin").is_some());
+
+        let _ = app.update(Message::OpenVault(second.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let read =
+            |dir: &tempfile::TempDir| std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        // Platný koncept se uložil do svého vaultu, neplatný zanikl; druhý vault je beze změny.
+        assert!(read(&first).contains("stav: hotový"), "{}", read(&first));
+        assert!(app.property_draft("termin").is_none() && app.property_draft("stav").is_none());
+        app.commit_properties();
+        assert_eq!(app.editor.editor().text(), NOTE);
+        assert_eq!(read(&second), NOTE);
+    }
+
+    #[test]
+    fn a_draft_does_not_bring_back_a_removed_property() {
+        let dir = vault_dir(&[("a.md", "---\nstav: nový\nx: 1\n---\ntext\n")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        let _ = app.update(Message::OpenNote("a.md".into()));
+        let _ = app.update(Message::Meta(MetaMessage::Input(
+            "stav".into(),
+            "hotový".into(),
+        )));
+        app.editor.replace_text("---\nx: 1\n---\ntext\n");
+        app.commit_properties();
+        assert_eq!(app.editor.editor().text(), "---\nx: 1\n---\ntext\n");
+    }
 
     fn tag(name: &str, files: usize) -> TagCount {
         TagCount {

@@ -123,6 +123,12 @@ impl Default for Look {
 }
 
 impl Look {
+    /// Zapomene poměry zavřených panelů: změnila se jejich nastavená šířka.
+    pub(super) fn forget_ratios(&mut self) {
+        self.left_ratio = None;
+        self.right_ratio = None;
+    }
+
     /// Mají se animace vynechat (volba nebo systém)?
     pub(crate) fn reduced(&self) -> bool {
         self.reduce_setting || self.reduce_system
@@ -290,13 +296,22 @@ impl Samar {
         Task::none()
     }
 
-    /// Znovu načte soubor tématu (změna vzhledu systému u tématu „Podle systému“).
-    fn reload_theme_file(&mut self) {
-        let Some(path) = self.theme_path.clone() else {
-            return;
+    /// Znovu načte téma: soubor vaultu přes společný (nový vault, změna v Nastavení nebo vzhledu
+    /// systému u tématu „Podle systému“).
+    pub(super) fn reload_theme_file(&mut self) {
+        let shared = self.theme_below();
+        let theme = match (&self.theme_path, &shared) {
+            (Some(own), _) => samar_theme::Theme::load_layered(shared.as_deref(), own),
+            (None, Some(shared)) => samar_theme::Theme::load_or_default(shared),
+            (None, None) => return,
         };
-        let theme = samar_theme::Theme::load_or_default(&path).map_err(|error| error.to_string());
-        self.apply_theme(theme);
+        self.apply_theme(theme.map_err(|error| error.to_string()));
+    }
+
+    /// Společné téma, přes které se klade téma vaultu. S tématem z proměnné prostředí platí jen
+    /// ono.
+    pub(super) fn theme_below(&self) -> Option<std::path::PathBuf> {
+        self.shared_theme_file().filter(|_| !self.theme_override)
     }
 
     fn look_frame(&mut self, now: Instant) {
@@ -331,6 +346,7 @@ impl Samar {
         } else {
             self.panes.resize(slide.split, slide.to);
         }
+        self.fit_panels();
     }
 
     /// Téma, které platí: během prolnutí to, do kterého se prolíná, jinak aktuální. Text
@@ -375,7 +391,7 @@ impl Samar {
     }
 
     /// Dělení, jehož přímou částí je panel `area`, a zda je panel jeho první (levou) částí.
-    fn split_of(&self, area: Area) -> Option<(pane_grid::Split, f32, bool)> {
+    pub(super) fn split_of(&self, area: Area) -> Option<(pane_grid::Split, f32, bool)> {
         let pane = self.pane_of(area)?;
         fn find(
             node: &pane_grid::Node,
@@ -424,7 +440,9 @@ impl Samar {
 
     /// Po vložení panelu do rozložení ho s animacemi vysune z nulové šířky.
     pub(super) fn slide_in(&mut self, area: Area, target: f32) -> f32 {
+        // Panel s pevnou šířkou má poměr spočítaný z ní.
         let remembered = match area {
+            _ if self.panel_fixed(area) => None,
             Area::LeftPanel => self.look.left_ratio,
             _ => self.look.right_ratio,
         }

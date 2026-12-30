@@ -20,6 +20,7 @@ use samar_core::settings::{Value, write_value};
 use samar_index::{Answer, Excerpt, Lookup, RecentNote, SearchHit};
 use samar_query::tasks::{Context, TaskQuery};
 
+use super::bars::plural;
 use super::graph::{GraphMessage, GraphState, Mode};
 use super::links::Pending;
 use super::{Message, Samar};
@@ -877,19 +878,37 @@ impl Samar {
             .collect())
     }
 
-    /// Souhrn pod datem: úkoly na dnešek a poznámky upravené včera.
+    /// Úkoly widgetu Úkoly podle volby `filter`. „Dnes“ počítá stejně jako Agenda: úkoly na
+    /// dnešek a po termínu.
+    pub(crate) fn widget_tasks(
+        &self,
+        filter: &str,
+        query: &str,
+    ) -> Result<Vec<&samar_index::IndexedTask>, String> {
+        if !is_today_filter(filter, query) {
+            return self.home_tasks(&task_filter(filter, query));
+        }
+        let today = today();
+        Ok(self
+            .agenda_tasks()
+            .into_iter()
+            .filter(|(_, day)| *day <= today)
+            .map(|(task, _)| task)
+            .collect())
+    }
+
+    /// Souhrn pod datem: úkoly na dnešek, po termínu a poznámky upravené včera.
     pub(crate) fn home_summary(&self) -> String {
         let mut parts = Vec::new();
-        if self.module_on(super::modules::TASKS)
-            && let Ok(tasks) = self.home_tasks(&task_filter("today", ""))
-        {
-            let n = tasks.len();
-            let word = match n {
-                1 => "úkol",
-                2..=4 => "úkoly",
-                _ => "úkolů",
-            };
-            parts.push(format!("{n} {word} na dnešek"));
+        if self.module_on(super::modules::TASKS) {
+            let (due, overdue) = self.today_counts();
+            parts.push(format!(
+                "{} na dnešek",
+                plural(due, "úkol", "úkoly", "úkolů")
+            ));
+            if overdue > 0 {
+                parts.push(format!("{overdue} po termínu"));
+            }
         }
         let yesterday = add_days(today(), -1);
         let edited = self
@@ -898,12 +917,15 @@ impl Samar {
             .iter()
             .filter(|note| Some(local_date(note.mtime_ns)) == yesterday)
             .count();
-        let word = match edited {
-            1 => "poznámka upravená",
-            2..=4 => "poznámky upravené",
-            _ => "poznámek upravených",
-        };
-        parts.push(format!("{edited} {word} včera"));
+        parts.push(format!(
+            "{} včera",
+            plural(
+                edited,
+                "poznámka upravená",
+                "poznámky upravené",
+                "poznámek upravených"
+            )
+        ));
         parts.join(" · ")
     }
 
@@ -960,6 +982,15 @@ impl Samar {
                 iced::Task::none()
             }
         }
+    }
+}
+
+/// Ukazuje widget Úkoly dnešek? (Výchozí volba, nebo vlastní filtr bez dotazu.)
+pub(crate) fn is_today_filter(filter: &str, query: &str) -> bool {
+    match filter {
+        "week" => false,
+        "custom" => query.trim().is_empty(),
+        _ => true,
     }
 }
 

@@ -491,6 +491,8 @@ pub struct EditorState {
     embed_source: Option<(String, usize)>,
     /// Prodleva před náhledem odkazu po najetí; `None` = náhled je vypnutý.
     preview_delay: Option<std::time::Duration>,
+    /// První den týdne v kalendářích skriptů.
+    week_start: samar_core::date::WeekStart,
     /// Poslední změna hoveru, kterou si aplikace ještě nepřevzala.
     hover_change: Option<Option<HoverLink>>,
     /// Řádek úvodní ohrady bloku kódu, jehož kód se právě zkopíroval (do další akce).
@@ -510,6 +512,8 @@ pub struct EditorState {
     task_request: Option<TaskRequest>,
     /// Klik ve výstupu bloku `samar-js`, který má vyřídit aplikace.
     script_request: Option<ScriptHit>,
+    /// Viditelné řádky sazby přebarvené pro výběr (poslední použité).
+    selected: RefCell<Option<SelectedLines>>,
     /// Změřené šířky textů výstupů skriptů (text, tučně).
     text_widths: RefCell<HashMap<(String, bool), f32>>,
     /// Obrázky grafů skriptů podle obsahu a velikosti.
@@ -544,6 +548,19 @@ struct VisualRun {
     end: usize,
     first: bool,
     last: bool,
+}
+
+/// Přebarvená kopie viditelných řádků sazby a z čeho vznikla ([`EditorState::selected_text_buffer`]).
+#[derive(Debug, Clone)]
+struct SelectedLines {
+    /// Text a atributy řádků, a jestli jsou bez zalamování (ADR 0053).
+    source: Vec<(String, AttrsList, bool)>,
+    scroll: Scroll,
+    viewport: Size,
+    size: f32,
+    wrap: bool,
+    color: Color,
+    buffer: Arc<Buffer>,
 }
 
 /// Stav editoru tabu na pozadí (#211): text s historií undo, výběr a rolování.
@@ -688,6 +705,7 @@ impl EditorState {
             embed_owner: String::new(),
             embed_source: None,
             preview_delay: None,
+            week_start: samar_core::date::WeekStart::default(),
             hover_change: None,
             stats: RefCell::new(None),
             line_stats: RefCell::new(Vec::new()),
@@ -696,6 +714,7 @@ impl EditorState {
             note_path,
             task_request: None,
             script_request: None,
+            selected: RefCell::new(None),
             text_widths: RefCell::new(HashMap::new()),
             charts: RefCell::new(HashMap::new()),
             blocks,
@@ -714,8 +733,11 @@ impl EditorState {
 
     /// Požádá widget, aby znovu převzal fokus a probudí vstup z klávesnice.
     pub fn request_focus(&mut self) {
+        // Číslo je společné všem editorům: po výměně editoru (jiný tab, druhá polovina okna)
+        // tak nejde splést novou žádost se starou.
+        static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.suspended = false;
-        self.focus_epoch += 1;
+        self.focus_epoch = EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn focus_epoch(&self) -> u64 {
@@ -913,6 +935,7 @@ impl EditorState {
             )
         };
         fresh.preview_delay = self.preview_delay;
+        fresh.week_start = self.week_start;
         fresh.editor.set_indent_spaces(self.editor.indent_spaces());
         // Volby modulů (skládání, zoom kolečkem) platí i pro další načtený dokument.
         fresh.wheel_zoom = self.wheel_zoom;
@@ -988,6 +1011,103 @@ impl EditorState {
     /// Slabý odkaz na sazbu pro vykreslení; držet ho smí jen tento stav.
     pub fn raw_buffer(&self) -> Weak<Buffer> {
         Arc::downgrade(&self.buffer)
+    }
+
+    /// Viditelná část sazby s písmem barvy `color` pro kreslení vybraného textu: stejné rozložení,
+    /// jen jiná barva (skryté značky zůstanou skryté). Kopie se znovu použije, dokud se nezmění
+    /// text, jeho atributy, rolování ani velikost, takže tažení výběru nic nesází.
+    pub fn selected_text_buffer(&self, color: Color) -> Weak<Buffer> {
+        let mut scroll = self.buffer.scroll();
+        let first = scroll.line;
+        let last = visible_runs(&self.buffer)
+            .last()
+            .map_or(first, |run| run.line_i);
+        let lines = self.buffer.lines.get(first..=last).unwrap_or_default();
+        let unwrapped = |index: usize, line: &BufferLine| {
+            self.wrap
+                && line.layout_opt().is_some_and(|layout| layout.len() == 1)
+                && self.styler.scroll_block(first + index).is_some()
+        };
+        let mut cached = self.selected.borrow_mut();
+        if let Some(kept) = cached.as_ref()
+            && kept.scroll == scroll
+            && kept.viewport == self.viewport
+            && kept.size == self.size
+            && kept.wrap == self.wrap
+            && kept.color == color
+            && kept.source.len() == lines.len()
+            && kept.source.iter().zip(lines).enumerate().all(
+                |(index, ((text, attrs, block), line))| {
+                    text == line.text()
+                        && attrs == line.attrs_list()
+                        && *block == unwrapped(index, line)
+                },
+            )
+        {
+            return Arc::downgrade(&kept.buffer);
+        }
+        let source: Vec<(String, AttrsList, bool)> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                (
+                    line.text().to_owned(),
+                    line.attrs_list().clone(),
+                    unwrapped(index, line),
+                )
+            })
+            .collect();
+        let mut system = font_system()
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let fs = system.raw();
+        let mut buffer = Buffer::new_empty(self.buffer.metrics());
+        buffer.set_wrap(fs, self.buffer.wrap());
+        buffer.set_tab_width(fs, self.buffer.tab_width());
+        let (width, height) = self.buffer.size();
+        buffer.set_size(fs, width, height);
+        buffer.lines = lines
+            .iter()
+            .map(|line| {
+                let mut line = line.clone();
+                let list = super::syntax::recolor(
+                    line.attrs_list().clone(),
+                    &(0..line.text().len()),
+                    super::syntax::text_color(color),
+                );
+                line.set_attrs_list(list);
+                line
+            })
+            .collect();
+        for (index, (_, _, block)) in source.iter().enumerate() {
+            if *block {
+                super::syntax::unwrapped_layout(&mut buffer, fs, index);
+            } else {
+                buffer.lines[index].layout(
+                    fs,
+                    self.buffer.metrics().font_size,
+                    width,
+                    self.buffer.wrap(),
+                    self.buffer.monospace_width(),
+                    self.buffer.tab_width(),
+                );
+            }
+        }
+        let kept_scroll = scroll;
+        scroll.line = 0;
+        buffer.set_scroll(scroll);
+        let buffer = Arc::new(buffer);
+        let weak = Arc::downgrade(&buffer);
+        *cached = Some(SelectedLines {
+            source,
+            scroll: kept_scroll,
+            viewport: self.viewport,
+            size: self.size,
+            wrap: self.wrap,
+            color,
+            buffer,
+        });
+        weak
     }
 
     pub fn selected_text(&self) -> Option<String> {
@@ -2204,6 +2324,11 @@ impl EditorState {
         self.preview_delay = delay;
     }
 
+    /// Kterým dnem začíná týden v kalendářích skriptů.
+    pub fn set_week_start(&mut self, start: samar_core::date::WeekStart) {
+        self.week_start = start;
+    }
+
     pub fn preview_delay(&self) -> Option<std::time::Duration> {
         self.preview_delay
     }
@@ -2511,7 +2636,8 @@ impl EditorState {
 
     /// Podtržení neznámých slov ve viditelných řádcích.
     fn spelling_decorations(&self, out: &mut Vec<Decor>) {
-        if self.misspellings.is_empty() {
+        // V režimu čtení se neopravuje, podtržení by jen rušilo.
+        if self.misspellings.is_empty() || self.mode() == EditorMode::Reading {
             return;
         }
         let mut by_line: BTreeMap<usize, Vec<Range<usize>>> = BTreeMap::new();

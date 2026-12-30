@@ -146,6 +146,23 @@ impl SystemFonts {
     }
 }
 
+/// Názvy rodin písem, která jdou použít, tak jak se jmenují. Prochází celou databázi, volat na
+/// pozadí.
+pub fn family_names() -> Vec<String> {
+    let mut system = font_system()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let faces = system.raw().db().faces();
+    // První název rodiny je anglický, další jsou překlady téhož.
+    let mut names: Vec<String> = faces
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .filter(|name| name != "Iced-Icons")
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 /// `Font::with_name` chce `&'static str`. Názvy z tématu se proto zapamatují a unikají
 /// jen jednou za jméno, takže opakované přenačítání tématu paměť neroste.
 fn intern(name: &str) -> &'static str {

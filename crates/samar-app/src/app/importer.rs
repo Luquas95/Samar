@@ -6,7 +6,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use iced::widget::{column, container, pick_list, row, text_input};
+use iced::widget::{column, container, row, text_input};
 use iced::{Element, Length, Task};
 use samar_core::import::{ImportFormat, Record, parse_records, sanitize_name};
 use samar_template::Context;
@@ -251,6 +251,7 @@ impl Samar {
         };
         let input = |placeholder: &str, value: &str| {
             text_input(placeholder, value)
+                .style(crate::style::input(&self.theme))
                 .font(font)
                 .size(size)
                 .padding([3, 6])
@@ -262,8 +263,8 @@ impl Samar {
                 input("/cesta/data.csv", &dialog.file)
                     .on_input(move |v| msg(ImportMessage::File(v)))
                     .on_submit(msg(ImportMessage::Load)),
-                self.link_small("Vybrat…", false, msg(ImportMessage::Browse)),
-                self.link_small("Načíst", false, msg(ImportMessage::Load)),
+                self.prompt_link("Vybrat…", false, msg(ImportMessage::Browse)),
+                self.prompt_link("Načíst", false, msg(ImportMessage::Load)),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)
@@ -302,15 +303,12 @@ impl Samar {
         );
         body = body.push(field(
             "Šablona",
-            pick_list(
+            self.form_select(
+                "template",
                 choices,
-                Some(TemplateChoice(dialog.template.clone())),
+                TemplateChoice(dialog.template.clone()),
                 move |c| msg(ImportMessage::Template(c)),
-            )
-            .font(font)
-            .text_size(size)
-            .padding([2, 6])
-            .into(),
+            ),
         ));
         body = body.push(field(
             "Složka",
@@ -329,13 +327,18 @@ impl Samar {
             "V šabloně i názvu: {{field:sloupec}}; existující poznámky se přeskočí.",
             colors.muted,
         ));
-        body = body.push(
-            row![
-                self.link_small("Importovat", true, msg(ImportMessage::Run)),
-                self.link_small("Zrušit", false, msg(ImportMessage::Close)),
-            ]
-            .spacing(16),
-        );
+        body = body.push(self.prompt_buttons([
+            (
+                "Importovat",
+                "Založit poznámky z načtených dat",
+                msg(ImportMessage::Run),
+            ),
+            (
+                "Zrušit",
+                "Zavřít bez importu (Esc)",
+                msg(ImportMessage::Close),
+            ),
+        ]));
         self.modal(body, 680.0, msg(ImportMessage::Close))
     }
 }

@@ -65,7 +65,7 @@ pub struct Colors {
     pub accent: Rgba,
     /// Text a ikony na ploše barvy `accent`.
     pub on_accent: Rgba,
-    /// Výběr textu a podbarvení aktivního řádku.
+    /// Podbarvení aktivního řádku a základ barvy výběru textu ([`Colors::text_selection`]).
     pub selection: Rgba,
     pub warning: Rgba,
     pub error: Rgba,
@@ -78,6 +78,25 @@ impl Default for Colors {
 }
 
 impl Colors {
+    /// Barva podle názvu role z `[colors]` (`accent`, `bg`…).
+    pub fn by_name(&self, role: &str) -> Option<Rgba> {
+        Some(match role {
+            "bg" => self.bg,
+            "bars" => self.bars,
+            "surface" => self.surface,
+            "border" => self.border,
+            "fg" => self.fg,
+            "heading" => self.heading,
+            "muted" => self.muted,
+            "accent" => self.accent,
+            "on_accent" => self.on_accent,
+            "selection" => self.selection,
+            "warning" => self.warning,
+            "error" => self.error,
+            _ => return None,
+        })
+    }
+
     /// Prolnutí dvou palet: `t` = 0 je `self`, 1 je `other`.
     pub fn blend(&self, other: &Self, t: f32) -> Self {
         let mix = |a: Rgba, b: Rgba| a.mix(b, t);
@@ -97,10 +116,57 @@ impl Colors {
         }
     }
 
+    /// Podbarvení a písmo výběru v editoru. Podbarvení je `selection` posunutá k barvě
+    /// zvýraznění, dokud nemá proti pozadí kontrast aspoň [`MIN_SELECTION_CONTRAST`]; písmo je
+    /// barva nadpisů, případně jiná, která je na něm čitelná.
+    pub fn text_selection(&self) -> (Rgba, Rgba) {
+        let fill = selection_steps(self)
+            .find(|fill| contrast_ratio(*fill, self.bg) >= MIN_SELECTION_CONTRAST)
+            .unwrap_or_else(|| ensure_contrast(self.accent, self.bg, MIN_SELECTION_CONTRAST));
+        let text = [
+            self.fg,
+            self.heading,
+            self.on_accent,
+            Rgba::hex(0xFFFFFF),
+            Rgba::hex(0),
+        ]
+        .into_iter()
+        .find(|text| contrast_ratio(*text, fill) >= MIN_CONTRAST)
+        .unwrap_or(self.heading);
+        (fill, text)
+    }
+
+    /// Podbarvení výběru v textových polích. Písmo v nich barvu nemění (Iced to neumí), proto
+    /// je výběr co nejvýraznější, na jakém má `fg` ještě kontrast aspoň [`MIN_CONTRAST`].
+    pub fn field_selection(&self) -> Rgba {
+        let mut best = self.selection;
+        for fill in selection_steps(self) {
+            if contrast_ratio(self.fg, fill) < MIN_CONTRAST {
+                continue;
+            }
+            if contrast_ratio(fill, self.bg) > contrast_ratio(best, self.bg) {
+                best = fill;
+            }
+            if contrast_ratio(best, self.bg) >= MIN_SELECTION_CONTRAST {
+                break;
+            }
+        }
+        best
+    }
+
     /// Je téma tmavé (pozadí tmavší než střední šedá)?
     pub fn is_dark(&self) -> bool {
         luminance(self.bg) < 0.18
     }
+}
+
+/// Nejmenší kontrast výběru textu proti pozadí (WCAG 2.x, prvky rozhraní).
+pub const MIN_SELECTION_CONTRAST: f32 = 3.0;
+
+/// Barvy od `selection` k barvě zvýraznění po 2 %.
+fn selection_steps(colors: &Colors) -> impl Iterator<Item = Rgba> {
+    let (from, to) = (colors.selection, colors.accent);
+    (0..=50).map(move |step| from.mix(to, step as f32 * 0.02))
 }
 
 /// Barvy zvýraznění textu (tabulka `[highlight]`).
@@ -280,7 +346,12 @@ impl Theme {
     }
 
     fn parse(source: &str) -> Result<Self, toml::de::Error> {
-        let mut table: toml::Table = toml::from_str(source)?;
+        // Sloučená tabulka už neví, kde v souboru hodnota byla; místo chyby najde nové čtení.
+        Self::from_table(toml::from_str(source)?)
+            .map_err(|error| toml::from_str::<Self>(source).err().unwrap_or(error))
+    }
+
+    fn from_table(mut table: toml::Table) -> Result<Self, toml::de::Error> {
         let preset = table
             .remove("preset")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -290,10 +361,7 @@ impl Theme {
             merge(&mut merged, table);
             table = merged;
         }
-        // Sloučená tabulka už neví, kde v souboru hodnota byla; místo chyby najde nové čtení.
-        toml::Value::Table(table)
-            .try_into()
-            .map_err(|error| toml::from_str::<Self>(source).err().unwrap_or(error))
+        toml::Value::Table(table).try_into()
     }
 
     /// Načte téma ze souboru; chybějící soubor je chyba (viz [`Theme::load_or_default`]).
@@ -305,6 +373,34 @@ impl Theme {
         Self::from_toml(&source)
     }
 
+    /// Načte téma vaultu `own` přes společné téma všech vaultů `shared` (viz [`inherited`]).
+    /// Chybějící soubor je prázdný, chyba v kterémkoli z nich se ohlásí.
+    pub fn load_layered(shared: Option<&Path>, own: &Path) -> Result<Self, ThemeError> {
+        let read = |path: &Path| match fs::read_to_string(path) {
+            Ok(source) => {
+                // Samostatné čtení ukáže chybu i s řádkem.
+                Self::from_toml(&source)?;
+                toml::from_str::<toml::Table>(&source)
+                    .map_err(|source| ThemeError::Parse { line: None, source })
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(toml::Table::new()),
+            Err(source) => Err(ThemeError::Read {
+                path: path.to_owned(),
+                source,
+            }),
+        };
+        let own_table = read(own)?;
+        let table = match shared.filter(|shared| *shared != own) {
+            Some(shared) => {
+                let mut table = inherited(&read(shared)?, &own_table);
+                merge(&mut table, own_table);
+                table
+            }
+            None => own_table,
+        };
+        Self::from_table(table).map_err(|source| ThemeError::Parse { line: None, source })
+    }
+
     /// Jako [`Theme::load`], ale neexistující soubor vrátí výchozí téma (Default).
     pub fn load_or_default(path: &Path) -> Result<Self, ThemeError> {
         match Self::load(path) {
@@ -314,6 +410,23 @@ impl Theme {
             result => result,
         }
     }
+}
+
+/// Tabulky, které patří k motivu (`preset`): doladí jeho vzhled a k jinému motivu nemusí sedět.
+const PRESET_TABLES: [&str; 3] = ["colors", "effects", "skin"];
+
+/// Co ze společného `theme.toml` platí ve vaultu s vlastním `theme.toml`. Vybral-li si vault
+/// vlastní motiv, společné barvy, efekty a skin se nepoužijí: patří ke společnému motivu.
+/// Písmo a barvy zvýraznění na motivu nezávisí a platí dál.
+pub fn inherited(shared: &toml::Table, own: &toml::Table) -> toml::Table {
+    let mut table = shared.clone();
+    if own.contains_key("preset") {
+        table.remove("preset");
+        for name in PRESET_TABLES {
+            table.remove(name);
+        }
+    }
+    table
 }
 
 /// Vloží `overlay` do `base`; vnořené tabulky se slučují po klíčích.
@@ -362,6 +475,37 @@ mod tests {
     }
 
     #[test]
+    fn a_vault_theme_overrides_the_shared_one() {
+        let dir = std::env::temp_dir().join(format!("samar-theme-layers-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (shared, own) = (dir.join("shared.toml"), dir.join("own.toml"));
+        let _ = (fs::remove_file(&shared), fs::remove_file(&own));
+        let load = || Theme::load_layered(Some(&shared), &own);
+        assert_eq!(load().unwrap(), Theme::default());
+        fs::write(
+            &shared,
+            "preset = \"ocean\"\n[colors]\naccent = \"#112233\"\n[font]\nsize = 16\n",
+        )
+        .unwrap();
+        let accent = Rgba::rgb(0x11, 0x22, 0x33);
+        assert_eq!(load().unwrap().colors.accent, accent);
+        // Vlastní barva vaultu, zbytek ze společného.
+        fs::write(&own, "[colors]\nbg = \"#000001\"\n").unwrap();
+        let theme = load().unwrap();
+        assert_eq!((theme.colors.accent, theme.font.size), (accent, 16.0));
+        assert_eq!(theme.colors.bg, Rgba::rgb(0, 0, 1));
+        assert_eq!(theme.colors.fg, preset_colors("ocean").unwrap().fg);
+        // Vlastní motiv vaultu: společné barvy k němu nepatří, písmo ano.
+        fs::write(&own, "preset = \"dark\"\n").unwrap();
+        let theme = load().unwrap();
+        assert_eq!(theme.colors, preset_colors("dark").unwrap());
+        assert_eq!(theme.font.size, 16.0);
+        fs::write(&shared, "[colors\n").unwrap();
+        assert!(load().is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn default_theme_is_the_default_preset() {
         let theme = Theme::default();
         assert_eq!(theme.colors.bg, Rgba::rgb(0xfb, 0xf7, 0xf0));
@@ -405,7 +549,7 @@ mod tests {
             border    = "#E2D8C7"
             fg        = "#4A4038"
             heading   = "#2B2622"
-            muted     = "#8F8272"
+            muted     = "#736959"
             accent    = "#C2552D"
             on_accent = "#FFF8F0"
             selection = "#F6E3D6"

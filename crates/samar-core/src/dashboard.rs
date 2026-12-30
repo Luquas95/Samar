@@ -822,18 +822,10 @@ impl Dashboard {
 
 /// „4 sloupce × 3 řádky“ pro popisek při změně velikosti.
 pub fn size_label(w: u16, h: u16) -> String {
-    let plural = |n: u16, one: &str, few: &str, many: &str| -> String {
-        let word = match n {
-            1 => one,
-            2..=4 => few,
-            _ => many,
-        };
-        format!("{n} {word}")
-    };
     format!(
         "{} × {}",
-        plural(w, "sloupec", "sloupce", "sloupců"),
-        plural(h, "řádek", "řádky", "řádků")
+        crate::plural(w.into(), "sloupec", "sloupce", "sloupců"),
+        crate::plural(h.into(), "řádek", "řádky", "řádků")
     )
 }
 

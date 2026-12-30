@@ -101,7 +101,7 @@ fn wasm_cache_dir() -> Option<PathBuf> {
 }
 
 /// Soubory `.wasm` ve složce rozšíření (bez symbolických odkazů), seřazené.
-fn extension_files(vault: &Vault) -> Vec<(String, PathBuf)> {
+pub(super) fn extension_files(vault: &Vault) -> Vec<(String, PathBuf)> {
     let Ok(dir) = vault.resolve(EXTENSIONS_FOLDER) else {
         return Vec::new();
     };
@@ -119,6 +119,17 @@ fn extension_files(vault: &Vault) -> Vec<(String, PathBuf)> {
         .collect();
     files.sort();
     files
+}
+
+/// Otisk souboru rozšíření `name` ve vaultu.
+pub(super) fn file_hash(vault: &Vault, name: &str) -> Result<String, String> {
+    let file = extension_files(vault)
+        .into_iter()
+        .find(|(own, _)| own == name)
+        .map(|(_, file)| file)
+        .ok_or_else(|| format!("soubor {name}.wasm v otevřeném vaultu není."))?;
+    let bytes = std::fs::read(file).map_err(samar_core::io_text)?;
+    Ok(sha256_hex(&bytes))
 }
 
 impl Samar {

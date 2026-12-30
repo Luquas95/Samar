@@ -475,17 +475,38 @@ pub struct TaskOptions {
     pub statuses: Vec<TaskStatusDef>,
 }
 
-/// Zapíše `[modules] id = enabled` do `config.toml` vaultu; komentáře, pořadí a ostatní
-/// volby zůstanou (`toml_edit`). Soubor, který nejde rozebrat, se nepřepíše.
+/// Zapnutí modulů z `[modules]` jedné vrstvy nastavení; hodnoty, které nejsou `true`/`false`,
+/// vynechá.
+pub fn module_flags(table: &toml::Table) -> BTreeMap<String, bool> {
+    table
+        .get("modules")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, value)| Some((id.clone(), value.as_bool()?)))
+        .collect()
+}
+
+/// Zapíše `[modules] id = enabled` do souboru nastavení `path` (vaultu, nebo společného);
+/// komentáře, pořadí a ostatní volby zůstanou (`toml_edit`). Soubor, který nejde rozebrat, se
+/// nepřepíše.
 ///
-/// Zapisují se jen odchylky od výchozího stavu: vrací-li se vestavěný modul do výchozího stavu,
-/// klíč se odstraní, aby se sdílené nastavení vaultu nezamrazilo na dnešních výchozích
-/// hodnotách.
-pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String> {
-    let path = vault.config_file();
-    let is_default =
-        crate::module::builtin_manifest(id).is_some_and(|m| m.default_enabled == enabled);
-    let text = match fs::read_to_string(&path) {
+/// Zapisují se jen odchylky od vrstvy pod souborem: `below` je společné nastavení, zapisuje-li
+/// se do vaultu, jinak prázdná tabulka. Platí-li stav i bez zápisu (ze společného nastavení,
+/// jinak výchozí), klíč se odstraní, aby se nastavení nezamrazilo na dnešních hodnotách. Modul
+/// vypnutý ve společném nastavení tak jde ve vaultu zapnout: jeho `true` se zapíše.
+pub fn write_module(
+    path: &std::path::Path,
+    id: &str,
+    enabled: bool,
+    below: &toml::Table,
+) -> Result<(), String> {
+    let inherited = module_flags(below)
+        .get(id)
+        .copied()
+        .or_else(|| crate::module::builtin_manifest(id).map(|m| m.default_enabled));
+    let is_default = inherited == Some(enabled);
+    let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && is_default => {
             return Ok(());
@@ -495,7 +516,7 @@ pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String
     };
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| crate::settings::unwritable(&path, &text, &e))?;
+        .map_err(|e| crate::settings::unwritable(path, &text, &e))?;
     if is_default && !document.contains_key("modules") {
         return Ok(());
     }
@@ -513,7 +534,7 @@ pub fn write_module(vault: &Vault, id: &str, enabled: bool) -> Result<(), String
         fs::create_dir_all(dir)
             .map_err(|e| format!("{}: {}", dir.display(), crate::io_message(&e)))?;
     }
-    crate::atomic::write_atomic(&path, document.to_string().as_bytes())
+    crate::atomic::write_atomic(path, document.to_string().as_bytes())
         .map_err(|e| format!("{}: {}", path.display(), crate::io_message(&e)))
 }
 
@@ -1742,8 +1763,8 @@ mod tests {
         let (modules, warnings) = VaultConfig::load(&vault).modules();
         assert_eq!(modules, BTreeMap::from([("tasks".to_owned(), false)]));
         assert_eq!(warnings.len(), 1);
-        write_module(&vault, "tasks", true).expect("zápis");
-        write_module(&vault, "toc", false).expect("zápis");
+        write_module(&vault.config_file(), "tasks", true, &toml::Table::new()).expect("zápis");
+        write_module(&vault.config_file(), "toc", false, &toml::Table::new()).expect("zápis");
         let text = fs::read_to_string(vault.config_file()).expect("soubor");
         assert!(text.starts_with("# můj komentář\n"), "{text}");
         // Výchozí stav (zapnuté úkoly) se nezapisuje, klíč zmizí.
@@ -1751,14 +1772,33 @@ mod tests {
         let (modules, _) = VaultConfig::load(&vault).modules();
         assert_eq!(modules.get("tasks"), None);
         assert_eq!(modules.get("toc"), Some(&false));
-        write_module(&vault, "toc", true).expect("zápis");
+        write_module(&vault.config_file(), "toc", true, &toml::Table::new()).expect("zápis");
         assert_eq!(VaultConfig::load(&vault).modules().0.get("toc"), None);
 
         let (_dir, vault) = vault_with("");
         fs::remove_file(vault.config_file()).ok();
-        write_module(&vault, "x", false).expect("nový soubor");
+        write_module(&vault.config_file(), "x", false, &toml::Table::new()).expect("nový soubor");
         assert_eq!(VaultConfig::load(&vault).modules().0.get("x"), Some(&false));
         let (_dir, vault) = vault_with("rozbité = [");
-        assert!(write_module(&vault, "x", false).is_err());
+        assert!(write_module(&vault.config_file(), "x", false, &toml::Table::new()).is_err());
+    }
+
+    #[test]
+    fn a_vault_turns_on_a_module_that_is_off_for_all_vaults() {
+        let (dir, vault) = vault_with("");
+        let global = dir.path().join("global.toml");
+        let none = toml::Table::new();
+        write_module(&global, "toc", false, &none).expect("společné");
+        let modules = || VaultConfig::load_layered(Some(&global), &vault);
+        assert_eq!(modules().0.modules().0.get("toc"), Some(&false));
+        // Výchozí hodnota modulu je zapnuto, přesto se do vaultu zapíše: přebíjí společné vypnutí.
+        let shared = modules().1.global;
+        write_module(&vault.config_file(), "toc", true, &shared).expect("vault");
+        assert_eq!(modules().0.modules().0.get("toc"), Some(&true));
+        // Zpět na společný stav: ve vaultu zápis nezůstane.
+        write_module(&vault.config_file(), "toc", false, &shared).expect("vault");
+        assert!(module_flags(&modules().1.vault).is_empty());
+        write_module(&global, "toc", true, &none).expect("společné");
+        assert!(module_flags(&modules().1.global).is_empty());
     }
 }

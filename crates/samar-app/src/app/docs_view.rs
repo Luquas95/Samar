@@ -711,6 +711,7 @@ impl Samar {
                 EditTarget::New(_) => "Nový text:",
             };
             let input = text_input("", &editing.text)
+                .style(style::input(&self.theme))
                 .id(edit_id())
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
@@ -750,6 +751,7 @@ impl Samar {
         let msg = Message::Doc;
         let input = |placeholder: &str, value: &str, on: fn(String) -> DocMessage| {
             text_input(placeholder, value)
+                .style(style::input(&self.theme))
                 .font(self.ui_font.font)
                 .size(self.theme.font.size)
                 .padding([3, 6])
