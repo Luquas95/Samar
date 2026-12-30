@@ -4,6 +4,7 @@ use std::ops::Range;
 
 mod edit;
 mod recurrence;
+mod rrule;
 mod status;
 mod toggle;
 

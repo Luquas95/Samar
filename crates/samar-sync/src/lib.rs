@@ -4,8 +4,10 @@
 //! - [`merge`]: 3-way slučování textu po řádcích;
 //! - [`crypto`]: volitelné šifrování obsahu před nahráním;
 //! - [`webdav`]: klient WebDAV (Nextcloud);
-//! - [`engine`]: vlastní synchronizace nad libovolným [`engine::Remote`].
+//! - [`engine`]: vlastní synchronizace nad libovolným [`engine::Remote`];
+//! - [`caldav`]: synchronizace úkolů s kalendářovou službou (`VTODO`).
 
+pub mod caldav;
 pub mod crypto;
 pub mod engine;
 pub mod merge;
