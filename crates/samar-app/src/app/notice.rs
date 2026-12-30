@@ -5,13 +5,16 @@
 //! - **Informace** (`Samar::info`, [`Samar::inform`]): průběh a výsledek akce („Exportováno…“,
 //!   „Obnoveno…“), barva `fg`, sama zmizí po [`INFO_FOR`].
 //!
-//! Obě se kreslí na jeden řádek; delší text se ořízne a celý je v tooltipu.
+//! Obě se kreslí na jeden řádek podle volného místa ([`Samar::status_line`]): když se hláška
+//! nevejde, nejdřív zmizí tlumené údaje vedle ní a teprve pak se zkrátí výpustkou. Celá je vždy
+//! v bublině.
 
 use std::time::{Duration, Instant};
 
-use iced::widget::{button, row, text};
-use iced::{Element, Font};
+use iced::widget::{button, responsive, row, text};
+use iced::{Color, Element};
 
+use super::sidebar::{ellipsize, text_width};
 use super::{Message, Samar};
 use crate::style;
 
@@ -19,8 +22,12 @@ use crate::style;
 pub(crate) const INFO_FOR: Duration = Duration::from_secs(5);
 /// Jak často se kontroluje, jestli informace nevypršela.
 pub(crate) const INFO_TICK: Duration = Duration::from_millis(500);
-/// Nejvýš tolik znaků hlášky se vejde do stavového řádku; zbytek je v tooltipu.
-pub(super) const MAX_CHARS: usize = 90;
+/// Mezera mezi údaji stavového řádku.
+const GAP: f32 = 16.0;
+/// Vodorovný okraj křížku a mezera mezi ním a hláškou.
+const CLOSE_PAD: f32 = 4.0;
+/// Vodorovný okraj tlačítka „Zpět“.
+const UNDO_PAD: f32 = 6.0;
 
 /// Bublina „Zpět“ u odebrané položky seznamu.
 pub(super) const UNDO_ITEM_TIP: &str = "Vrátit odebranou položku na její místo";
@@ -34,6 +41,87 @@ pub(crate) struct Info {
     pub(crate) undo_trash: Option<String>,
     /// Hláška o odebrané položce seznamu v Nastavení: „Zpět“ ji vrátí.
     pub(crate) undo_item: bool,
+}
+
+/// Které údaje stavového řádku uvolní místo hlášce; první v pořadí zmizí první.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Yields {
+    Index,
+    Words,
+    Cursor,
+    Sync,
+    Saved,
+    Time,
+}
+
+/// Položka stavového řádku.
+pub(crate) enum StatusItem<'a> {
+    /// Údaj nebo tlačítko, které se nezkracuje.
+    Fixed {
+        element: Element<'a, Message>,
+        /// Text prvku a jeho vodorovné okraje dohromady; z nich se počítá šířka.
+        label: String,
+        padding: f32,
+        /// `None` = zůstane vždy.
+        yields: Option<Yields>,
+    },
+    /// Hláška: vezme si zbylé místo a zkrátí se do něj.
+    Message {
+        text: String,
+        color: Color,
+        /// Má před sebou křížek, který ji zavře?
+        close: bool,
+    },
+}
+
+impl<'a> StatusItem<'a> {
+    pub(crate) fn fixed(
+        element: impl Into<Element<'a, Message>>,
+        label: impl Into<String>,
+        yields: Option<Yields>,
+    ) -> Self {
+        Self::Fixed {
+            element: element.into(),
+            label: label.into(),
+            padding: 0.0,
+            yields,
+        }
+    }
+
+    pub(crate) fn message(text: impl Into<String>, color: Color) -> Self {
+        Self::Message {
+            text: text.into(),
+            color,
+            close: false,
+        }
+    }
+
+    fn yields(&self) -> Option<Yields> {
+        match self {
+            Self::Fixed { yields, .. } => *yields,
+            Self::Message { .. } => None,
+        }
+    }
+}
+
+/// Rozdělí šířku `room` mezi hlášky, které chtějí `wants`: kratší dostanou celou svou šířku,
+/// o zbytek se rovným dílem podělí delší.
+fn share(wants: &[f32], room: f32) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..wants.len()).collect();
+    order.sort_by(|a, b| wants[*a].total_cmp(&wants[*b]));
+    let mut shares = vec![0.0; wants.len()];
+    let (mut left, mut waiting) = (room.max(0.0), wants.len() as f32);
+    for index in order {
+        shares[index] = wants[index].min(left / waiting);
+        left -= shares[index];
+        waiting -= 1.0;
+    }
+    shares
+}
+
+/// Věta hlášky, která se ukazuje; podrobnosti pod ní jsou jen v bublině.
+fn sentence(message: &str) -> &str {
+    message.lines().next().unwrap_or_default()
 }
 
 impl Samar {
@@ -144,11 +232,11 @@ impl Samar {
     }
 
     /// Hlášky pro stavový řádek: informace (`fg`) a chyba (`error`) s tlačítkem ×.
-    pub(crate) fn notice_items(&self, font: Font, size: f32) -> Vec<Element<'_, Message>> {
+    pub(crate) fn notice_items(&self) -> Vec<StatusItem<'_>> {
         let colors = &self.theme.colors;
         let mut items = Vec::new();
         if let Some(info) = &self.info {
-            items.push(self.one_line(&info.text, style::color(colors.fg), font, size));
+            items.push(StatusItem::message(&info.text, style::color(colors.fg)));
             let undo = match &info.undo_trash {
                 Some(path) => Some((
                     Message::UndoTrash(path.clone()),
@@ -160,61 +248,154 @@ impl Samar {
             };
             if let Some((message, tip)) = undo {
                 let theme = self.theme.clone();
-                let undo = button(text("Zpět").font(font).size(size))
-                    .padding([0, 6])
-                    .on_press(message)
-                    .style(move |_, status| style::primary_button(&theme, status));
-                items.push(self.with_tip(undo, tip.to_owned()));
+                let label = "Zpět";
+                let undo = button(
+                    text(label)
+                        .font(self.ui_font.font)
+                        .size(self.theme.font.size),
+                )
+                .padding([0.0, UNDO_PAD])
+                .on_press(message)
+                .style(move |_, status| style::primary_button(&theme, status));
+                items.push(StatusItem::Fixed {
+                    element: self.with_tip(undo, tip.to_owned()),
+                    label: label.to_owned(),
+                    padding: 2.0 * UNDO_PAD,
+                    yields: None,
+                });
             }
         }
         if let Some(error) = &self.notice {
-            let theme = self.theme.clone();
-            let close = button(text("×").font(font).size(size))
-                .padding([0, 4])
-                .on_press(Message::DismissNotice)
-                .style(move |_, status| style::flat_button(&theme, true, status));
-            items.push(
-                // Křížek před textem: zůstane vidět, i když se dlouhý text do řádku nevejde.
-                row![
-                    self.with_tip(close, "Zavřít hlášku".to_owned()),
-                    self.one_line(error, style::color(colors.error), font, size),
-                ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center)
-                .into(),
-            );
+            items.push(StatusItem::Message {
+                text: error.clone(),
+                color: style::color(colors.error),
+                close: true,
+            });
         }
         items
     }
 
-    /// Text na jeden řádek; delší se zkrátí a celý je v tooltipu. Na úzkém displeji celý text.
-    pub(crate) fn one_line(
-        &self,
-        message: &str,
-        color: iced::Color,
-        font: Font,
-        size: f32,
-    ) -> Element<'_, Message> {
+    /// Řádek údajů a hlášek na šířku, kterou dostane. Na úzkém displeji, kde bubliny nejsou, se
+    /// hlášky ukážou celé a řádek se zalomí.
+    pub(crate) fn status_line<'a>(
+        &'a self,
+        items: impl Fn() -> Vec<StatusItem<'a>> + 'a,
+    ) -> Element<'a, Message> {
         if self.mobile.compact() {
-            // Úzký displej nemá bublinu: hláška se ukáže celá a zalomí se.
-            return text(message.to_owned())
-                .font(font)
-                .size(size)
-                .color(color)
-                .into();
+            let items = items().into_iter().map(|item| self.status_item(item, None));
+            return row(items).spacing(GAP).wrap().into();
         }
-        let line = message.lines().next().unwrap_or_default();
-        let short = shorten(line, MAX_CHARS);
-        let label = text(short.clone())
-            .font(font)
-            .size(size)
-            .color(color)
-            .wrapping(text::Wrapping::None);
-        if short == message {
-            label.into()
-        } else {
-            self.with_bubble(label, message.to_owned(), None)
+        responsive(move |room| {
+            let items = self.fitted(items(), room.width);
+            let items = items
+                .into_iter()
+                .map(|(item, shown)| self.status_item(item, Some(shown)));
+            row(items).spacing(GAP).into()
+        })
+        .height(self.theme.font.size * 1.3)
+        .into()
+    }
+
+    /// Které položky se vejdou do šířky `width`, a u hlášek text, který se z nich ukáže.
+    fn fitted<'a>(
+        &self,
+        mut items: Vec<StatusItem<'a>>,
+        width: f32,
+    ) -> Vec<(StatusItem<'a>, String)> {
+        let (font, size) = (self.ui_font.font, self.theme.font.size);
+        let is_message = |item: &StatusItem<'_>| matches!(item, StatusItem::Message { .. });
+        // Bez hlášky není komu ustupovat ani co měřit.
+        if !items.iter().any(is_message) {
+            return items
+                .into_iter()
+                .map(|item| (item, String::new()))
+                .collect();
         }
+        // Pevná šířka položky a šířka textu, který jde zkrátit.
+        let mut widths: Vec<(f32, f32)> = items
+            .iter()
+            .map(|item| match item {
+                StatusItem::Fixed { label, padding, .. } => {
+                    (text_width(label, font, size) + padding, 0.0)
+                }
+                StatusItem::Message { text, close, .. } => {
+                    let before = if *close {
+                        text_width("×", font, size) + 3.0 * CLOSE_PAD
+                    } else {
+                        0.0
+                    };
+                    (before, text_width(sentence(text), font, size))
+                }
+            })
+            .collect();
+        let room = |widths: &[(f32, f32)]| {
+            let gaps = GAP * widths.len().saturating_sub(1) as f32;
+            width - gaps - widths.iter().map(|(fixed, _)| fixed).sum::<f32>()
+        };
+        while widths.iter().map(|(_, text)| text).sum::<f32>() > room(&widths) {
+            let first = items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| Some((item.yields()?, index)))
+                .min();
+            let Some((_, index)) = first else {
+                break;
+            };
+            items.remove(index);
+            widths.remove(index);
+        }
+        let wants: Vec<f32> = widths.iter().map(|(_, text)| *text).collect();
+        let shares = share(&wants, room(&widths));
+        items
+            .into_iter()
+            .zip(shares)
+            .map(|(item, share)| {
+                let shown = match &item {
+                    StatusItem::Message { text, .. } => {
+                        ellipsize(sentence(text), font, size, share)
+                    }
+                    StatusItem::Fixed { .. } => String::new(),
+                };
+                (item, shown)
+            })
+            .collect()
+    }
+
+    /// Prvek položky; `shown` je zkrácená hláška, `None` = celá bez bubliny.
+    fn status_item<'a>(
+        &'a self,
+        item: StatusItem<'a>,
+        shown: Option<String>,
+    ) -> Element<'a, Message> {
+        let (font, size) = (self.ui_font.font, self.theme.font.size);
+        let (message, color, close) = match item {
+            StatusItem::Fixed { element, .. } => return element,
+            StatusItem::Message { text, color, close } => (text, color, close),
+        };
+        let line: Element<'a, Message> = match shown {
+            Some(shown) => {
+                let line = text(shown)
+                    .font(font)
+                    .size(size)
+                    .color(color)
+                    .wrapping(text::Wrapping::None);
+                self.with_bubble(line, message, None)
+            }
+            None => text(message).font(font).size(size).color(color).into(),
+        };
+        if !close {
+            return line;
+        }
+        let theme = self.theme.clone();
+        let close = button(text("×").font(font).size(size))
+            .padding([0.0, CLOSE_PAD])
+            .on_press(Message::DismissNotice)
+            .style(move |_, status| style::flat_button(&theme, true, status));
+        // Křížek před textem: zůstane vidět, i když se dlouhý text do řádku nevejde.
+        row![self.with_tip(close, "Zavřít hlášku".to_owned()), line]
+            .spacing(CLOSE_PAD)
+            .align_y(iced::Alignment::Center)
+            .into()
     }
 }
 
@@ -279,10 +460,63 @@ mod tests {
 
     #[test]
     fn long_messages_are_shortened_to_one_line() {
-        assert_eq!(shorten("krátká", MAX_CHARS), "krátká");
-        let long = "x".repeat(200);
-        let short = shorten(&long, MAX_CHARS);
-        assert_eq!(short.chars().count(), MAX_CHARS);
+        assert_eq!(shorten("krátká", 90), "krátká");
+        let short = shorten(&"x".repeat(200), 90);
+        assert_eq!(short.chars().count(), 90);
         assert!(short.ends_with('…'));
+    }
+
+    #[test]
+    fn messages_share_the_room_and_short_ones_stay_whole() {
+        assert_eq!(share(&[100.0, 50.0], 200.0), [100.0, 50.0]);
+        assert_eq!(share(&[300.0, 50.0], 200.0), [150.0, 50.0]);
+        assert_eq!(share(&[300.0, 50.0, 400.0], 250.0), [100.0, 50.0, 100.0]);
+        assert_eq!(share(&[300.0], -5.0), [0.0]);
+        assert!(share(&[], 10.0).is_empty());
+    }
+
+    #[test]
+    fn quiet_items_make_room_before_a_message_is_shortened() {
+        let app = crate::app::tests::app();
+        let width = |label: &str| text_width(label, app.ui_font.font, app.theme.font.size);
+        let message = "Rozšíření slova čeká na schválení\npodrobnosti";
+        let items = || {
+            let quiet = |label: &'static str, yields| StatusItem::fixed(text(label), label, yields);
+            vec![
+                quiet("Příkazy", None),
+                quiet("120 slov", Some(Yields::Words)),
+                quiet("Index: 3 poznámky", Some(Yields::Index)),
+                StatusItem::message(message, Color::BLACK),
+            ]
+        };
+        let fitted = |room: f32| -> Vec<String> {
+            let shown = app.fitted(items(), room);
+            shown
+                .into_iter()
+                .map(|(item, shown)| match item {
+                    StatusItem::Fixed { label, .. } => label,
+                    StatusItem::Message { text, .. } => {
+                        // Bublina dostane celý text i s podrobnostmi.
+                        assert_eq!(text, message);
+                        shown
+                    }
+                })
+                .collect()
+        };
+        let whole = sentence(message);
+        let least = width("Příkazy") + GAP + width(whole) + 1.0;
+        assert_eq!(
+            fitted(2000.0),
+            ["Příkazy", "120 slov", "Index: 3 poznámky", whole]
+        );
+        assert_eq!(
+            fitted(least + GAP + width("120 slov")),
+            ["Příkazy", "120 slov", whole]
+        );
+        assert_eq!(fitted(least), ["Příkazy", whole]);
+        let short = fitted(least - 60.0);
+        assert_eq!(short[0], "Příkazy");
+        assert!(short[1].starts_with("Rozšíření slova") && short[1].ends_with('…'));
+        assert!(width("Příkazy") + GAP + width(&short[1]) <= least - 60.0);
     }
 }

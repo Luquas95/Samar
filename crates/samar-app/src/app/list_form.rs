@@ -392,18 +392,19 @@ fn chosen(key: &str, values: &Values) -> bool {
     !action || !values.contains_key(WHAT) || value(values, WHAT) == key
 }
 
-/// Ukazuje se pole? Oprávnění rozšíření jen u společného nastavení (`shared`), ve vaultu, kde
-/// neplatí, jen když v něm už jsou, aby šla odebrat.
+/// Ukazuje se pole? Oprávnění rozšíření a otisk jen u společného nastavení (`shared`), ve vaultu
+/// neplatí a nahrazuje je řádek s tím, co je v něm zapsané ([`written_rights`]).
 pub(super) fn visible(field: &Field, form: &ItemForm, shared: bool) -> bool {
-    if !chosen(field.key, &form.values) {
-        return false;
-    }
-    let granted = |values: &Values| match field.key {
-        HASH => !value(values, HASH).is_empty(),
-        key => is_on(values, key),
-    };
     let grant = PERMISSIONS.contains(&field.key) || field.key == HASH;
-    !grant || shared || granted(&form.values) || granted(&form.initial)
+    chosen(field.key, &form.values) && (shared || !grant)
+}
+
+/// Zapnutá oprávnění jejich názvy, jak stojí uvnitř věty; prázdné = žádné.
+pub(super) fn written_rights(values: &Values) -> String {
+    let on = RIGHT_NAMES.iter().zip(rights(values)).filter(|(_, on)| *on);
+    on.map(|(name, _)| name.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Hodnoty tak, jak se zapíšou: bez krajních mezer a bez polí nezvolené akce.
@@ -709,6 +710,8 @@ pub(crate) enum ListMessage {
     /// Zahodí rozepsané změny položky (novou celou).
     Discard,
     Remove(usize),
+    /// Odebere z rozbalené položky vaultu oprávnění a otisk, které v něm neplatí.
+    DropRights,
     /// Posune položku o místo nahoru (`true`), nebo dolů.
     Move(usize, bool),
     /// Zeptá se na odebrání celého seznamu ze zvolené vrstvy.
@@ -736,7 +739,15 @@ pub(crate) struct RemovedItem {
     block: &'static str,
     /// Patří jinému vaultu, než je otevřený.
     other: bool,
-    removed: list::Removed,
+    taken: Taken,
+}
+
+/// Co se odebralo.
+#[derive(Debug, Clone)]
+enum Taken {
+    Item(list::Removed),
+    /// Jen klíče položky, která v seznamu zůstala, a jejich hodnoty.
+    Keys(Place, Vec<(&'static str, Option<Value>)>),
 }
 
 /// Id řádku položky.
@@ -861,6 +872,22 @@ fn validate(
             })
         })
         .collect()
+}
+
+/// Vrátí položce `place` odebrané klíče; co se v ní mezitím změnilo jinak, zůstane.
+fn restore_keys(
+    file: &Path,
+    block: &str,
+    place: &Place,
+    values: &[(&'static str, Option<Value>)],
+) -> Result<(), String> {
+    let table = samar_core::settings::read_table(file)?;
+    let entry = list::entries(&table, block)?
+        .unwrap_or_default()
+        .into_iter()
+        .find(|entry| entry.place == *place)
+        .ok_or("Položka už v seznamu není, oprávnění se nevrátila.")?;
+    list::update(file, block, &entry, None, values)
 }
 
 /// Co se v položce zapíše; `None` = klíč odebrat. Nezměněné pole v zápisu není.
@@ -1414,6 +1441,7 @@ impl Samar {
                 self.follow_row(block, index);
             }
             ListMessage::Remove(index) => self.remove_item(block, index),
+            ListMessage::DropRights => self.drop_vault_rights(block),
             ListMessage::Move(index, up) => self.move_item(block, index, up),
             ListMessage::Reset => {
                 if self.list(block).is_some_and(|list| list.own.is_some()) {
@@ -1561,9 +1589,77 @@ impl Samar {
             file,
             block,
             other: matches!(scope, Scope::Other(_)),
-            removed,
+            taken: Taken::Item(removed),
         });
         self.inform_removed_item(format!("Odebráno: {name}"));
+        self.follow_row(block, Some(index));
+    }
+
+    /// Odebere z rozbalené položky vaultu zapsaná oprávnění a otisk. Položku, které nic dalšího
+    /// nezbude, odebere celou.
+    fn drop_vault_rights(&mut self, block: &'static str) {
+        if block != EXTENSIONS_BLOCK || self.shared_scope(block).is_ok() {
+            return;
+        }
+        if !self.commit_item(block) {
+            self.show_item_errors(block);
+            return;
+        }
+        let Some(window) = &self.settings else {
+            return;
+        };
+        let scope = self.list_scope(window, block);
+        let Some((index, entry)) = self.list(block).and_then(|list| {
+            let index = list.open_index(block)?;
+            Some((index, list.shown(block).get(index)?.clone()))
+        }) else {
+            return;
+        };
+        let Some(table) = entry.value.as_table() else {
+            return;
+        };
+        let taken: Vec<(&'static str, Option<Value>)> = PERMISSIONS
+            .into_iter()
+            .chain([HASH])
+            .filter_map(|key| {
+                let value = match table.get(key)? {
+                    toml::Value::Boolean(on) => Value::Bool(*on),
+                    toml::Value::String(text) => Value::Text(text.clone()),
+                    _ => return None,
+                };
+                Some((key, Some(value)))
+            })
+            .collect();
+        if taken.is_empty() {
+            return;
+        }
+        if taken.len() == table.len() {
+            self.remove_item(block, index);
+            return;
+        }
+        let changes: Vec<_> = taken.iter().map(|(key, _)| (*key, None)).collect();
+        let file = self.own_list_file(block).and_then(|file| {
+            list::update(&file, block, &entry, None, &changes)?;
+            Ok(file)
+        });
+        let file = match file {
+            Ok(file) => file,
+            Err(error) => {
+                self.list_result(block, Err(error));
+                return;
+            }
+        };
+        self.list_result(block, Ok(()));
+        self.list_written(&scope);
+        if let Place::Name(name) = &entry.place {
+            self.inform_removed_item(format!("Oprávnění rozšíření {name} odebraná z vaultu"));
+        }
+        self.removed_item = Some(RemovedItem {
+            file,
+            block,
+            other: matches!(scope, Scope::Other(_)),
+            taken: Taken::Keys(entry.place, taken),
+        });
         self.follow_row(block, Some(index));
     }
 
@@ -1585,7 +1681,11 @@ impl Samar {
             return;
         }
         self.info = None;
-        if let Err(error) = list::restore(&item.file, item.block, &item.removed) {
+        let restored = match &item.taken {
+            Taken::Item(removed) => list::restore(&item.file, item.block, removed),
+            Taken::Keys(place, values) => restore_keys(&item.file, item.block, place, values),
+        };
+        if let Err(error) = restored {
             self.notice = Some(error);
             return;
         }
@@ -1593,9 +1693,12 @@ impl Samar {
             self.settings_target(&self.list_scope(window, item.block))
                 .is_ok_and(|file| file == item.file)
         });
-        let index = match item.removed.place() {
-            Place::Index(index) => Some(*index),
-            Place::Name(_) => None,
+        let index = match &item.taken {
+            Taken::Item(removed) => match removed.place() {
+                Place::Index(index) => Some(*index),
+                Place::Name(_) => None,
+            },
+            Taken::Keys(..) => None,
         };
         if let (true, Some(index), Some(list)) = (shown, index, self.list_mut(item.block)) {
             list.renumber(|at| if at >= index { at + 1 } else { at });
@@ -1609,7 +1712,10 @@ impl Samar {
         if shown {
             self.follow_row(item.block, index);
         }
-        self.inform("Položka je zpátky.");
+        self.inform(match item.taken {
+            Taken::Item(_) => "Položka je zpátky.",
+            Taken::Keys(..) => "Oprávnění jsou zpátky.",
+        });
     }
 
     fn move_item(&mut self, block: &'static str, index: usize, up: bool) {
@@ -2754,6 +2860,55 @@ mod tests {
             page.rows(WASM),
             ["slova – vypnuté ve společném nastavení, po zapnutí: čte poznámky"]
         );
+    }
+
+    #[test]
+    fn rights_written_in_the_vault_are_dropped_and_returned() {
+        let hash = "0".repeat(64);
+        let vault = format!(
+            "[extensions.slova]\nenabled = false # jen tady\nread = true\nwrite = true\nnetwork = false\nsha256 = \"{hash}\"\n"
+        );
+        let shared = "[extensions.slova]\nread = true\n";
+        let mut page = Page::new(shared, &vault);
+        page.send(WASM, ListMessage::Toggle(0));
+        // Pole, která ve vaultu neplatí, formulář nekreslí.
+        let shown: Vec<&str> = fields(WASM)
+            .iter()
+            .filter(|field| visible(field, page.form(WASM), false))
+            .map(|field| field.key)
+            .collect();
+        assert_eq!(shown, [TITLE, "enabled"]);
+        let written = |page: &Page| written_rights(&page.form(WASM).values);
+        assert_eq!(written(&page), "čtení poznámek, změna poznámek");
+
+        page.send(WASM, ListMessage::DropRights);
+        let rest = "[extensions.slova]\nenabled = false # jen tady\n";
+        assert_eq!(page.vault(), rest);
+        assert_eq!(page.shared(), shared);
+        // Položka zůstala rozbalená a „Zpět“ oprávnění vrátí, i když se mezitím změnila.
+        assert_eq!(written(&page), "");
+        assert!(page.app.info.as_ref().is_some_and(|info| info.undo_item));
+        page.pick(WASM, "enabled", "true");
+        let _ = page.app.update(Message::UndoListItem);
+        assert!(is_on(&page.form(WASM).values, "enabled"));
+        assert_eq!(written(&page), "čtení poznámek, změna poznámek");
+        assert!(page.vault().contains(&hash));
+
+        // Nezbude nic: zmizí celá položka a vrátí se celá.
+        let only = "[extensions.slova]\nwrite = true\n";
+        let mut page = Page::new(shared, only);
+        page.send(WASM, ListMessage::Toggle(0));
+        page.send(WASM, ListMessage::DropRights);
+        assert_eq!(page.vault(), "");
+        assert!(page.state(WASM).form.is_none());
+        let _ = page.app.update(Message::UndoListItem);
+        assert_eq!(page.vault(), only);
+
+        // Ve společném nastavení zpráva nic neudělá.
+        page.setting(SettingsMessage::Scope(Scope::Global));
+        page.send(WASM, ListMessage::Toggle(0));
+        page.send(WASM, ListMessage::DropRights);
+        assert_eq!(page.shared(), shared);
     }
 
     #[test]

@@ -416,9 +416,7 @@ impl Workspace {
         let (_, warning) = self.config.extension(name);
         let warnings = warning.map(|detail| {
             eprintln!("{}", samar_script::log_safe(&detail));
-            format!(
-                "Rozšíření {name} má v config.toml chybnou hodnotu: Nastavení → Bloky a skripty → Rozšíření"
-            )
+            format!("Rozšíření {name} má v config.toml chybnou hodnotu (Nastavení → Rozšíření)")
         });
         let grant = |table: &toml::Table| -> Option<toml::Table> {
             table
@@ -487,7 +485,7 @@ impl Workspace {
             } else {
                 "čeká na schválení"
             };
-            format!("Rozšíření {name} {what}: Nastavení → Bloky a skripty → Rozšíření")
+            format!("Rozšíření {name} {what} (Nastavení → Rozšíření)")
         });
         vault.into_iter().chain(waiting).collect()
     }

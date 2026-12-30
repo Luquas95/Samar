@@ -66,7 +66,7 @@ mod meta;
 mod meta_edit;
 mod mobile;
 mod modules;
-mod notice;
+pub(crate) mod notice;
 pub(crate) mod palette;
 mod panel;
 mod pickers;

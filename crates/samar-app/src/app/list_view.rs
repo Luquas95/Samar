@@ -9,7 +9,7 @@ use super::focus_ring::{Arrows, neighbours, stop_id};
 use super::list_form::{
     Approval, ApproveRequest, Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE,
     approve_label, fields, is_named, is_on, item_field_id, load, move_id, replaced_status, row_id,
-    text_id, visible,
+    text_id, visible, written_rights,
 };
 use super::pickers::{PickItem, without_md};
 use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id, open_item_id};
@@ -26,6 +26,8 @@ const TEXT_WIDTH: f32 = 260.0;
 const OFF_FOR_ALL: &str = "Rozšíření je vypnuté ve společném nastavení, zapnout ho jde jen s „Platí pro: Všechny vaulty“.";
 /// Poznámka pod položkou s oprávněními zapsanými ve vaultu.
 const VAULT_RIGHTS: &str = "Oprávnění zapsaná ve vaultu se nepoužijí.";
+/// Řádek rozbalené položky vaultu, která žádná oprávnění zapsaná nemá.
+const SHARED_RIGHTS: &str = "Oprávnění se nastavují ve společném nastavení";
 /// Odkaz, který rozbalí stejné rozšíření ve společném nastavení.
 const OPEN_SHARED: &str = "Otevřít ve společném nastavení";
 
@@ -164,16 +166,14 @@ impl Samar {
                 tip.to_owned(),
             ));
         }
-        let mut line = self.origin_line(origin, reset);
         let vault_has = shared_view
             && !is_named(key)
             && self
                 .layers_for(&Scope::Global)
                 .is_some_and(|layers| samar_core::settings::lookup(&layers.vault, key).is_some());
-        if vault_has {
-            line = line.push(self.small("Otevřený vault má vlastní seznam".to_owned(), c.muted));
-        }
-        line.wrap().into()
+        let note =
+            vault_has.then(|| self.small("Otevřený vault má vlastní seznam".to_owned(), c.muted));
+        self.origin_line(origin, reset, note).wrap().into()
     }
 
     /// Rámeček položky.
@@ -319,7 +319,12 @@ impl Samar {
         } else {
             column![head, actions.wrap()].spacing(4).into()
         };
-        let shared_link = self.shared_link(key, entry, index, locked);
+        // Rozbalená položka říká totéž v řádku o oprávněních ([`Self::rights_line`]).
+        let shared_link = if form.is_none() || locked {
+            self.shared_link(key, entry, index, locked)
+        } else {
+            None
+        };
         let mut content = column![line]
             .push(self.refusal(key, entry))
             .push(shared_link)
@@ -422,6 +427,43 @@ impl Samar {
                 .wrap()
                 .into(),
         )
+    }
+
+    /// Oprávnění v rozbalené položce vaultu, kde neplatí: která v ní jsou zapsaná s odkazem na
+    /// jejich odebrání, jinak kde se nastavují. Odkaz do společného nastavení chybí, když ho už
+    /// má zamčený přepínač „Zapnuté“ (`linked`).
+    fn rights_line<'a>(
+        &'a self,
+        block: &'static str,
+        form: &ItemForm,
+        linked: bool,
+    ) -> Element<'a, Message> {
+        let written = written_rights(&form.values);
+        let name = form.values.get(TITLE).map_or("", |name| name.trim());
+        let drop = (!written.is_empty()).then(|| {
+            self.stop_link(
+                stop_id("drop-rights", block),
+                "Odebrat z vaultu",
+                true,
+                msg(block, ListMessage::DropRights),
+                "Odebrat zapsaná oprávnění a otisk z config.toml vaultu; hláška dole je umí vrátit"
+                    .to_owned(),
+            )
+        });
+        let text = if written.is_empty() {
+            SHARED_RIGHTS.to_owned()
+        } else {
+            format!("Zapsáno ve vaultu, neplatí: {written}")
+        };
+        let shared = (!linked && !name.is_empty())
+            .then(|| self.open_shared(stop_id("shared-rights", block), block, name));
+        row![self.small(text, self.theme.colors.muted)]
+            .push(drop)
+            .push(shared)
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .wrap()
+            .into()
     }
 
     /// Odkaz, který přepne na společné nastavení a rozbalí v něm rozšíření `name`.
@@ -531,6 +573,9 @@ impl Samar {
             } else {
                 column![label, right].spacing(3).into()
             });
+        }
+        if is_named(block) && !shared_view {
+            body = body.push(self.rights_line(block, form, self.off_for_all(block, form)));
         }
         let dirty = self.item_changed(block);
         let missing = form.missing(block);

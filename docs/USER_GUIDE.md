@@ -338,6 +338,8 @@ Poškozený soubor (nebo soubor, který rozšířením není) položka označí 
 neběží“ a schválit nejde. Blok pojmenovaný stejně jako soubor pak místo výsledku ukáže „Soubor
 zly.wasm je poškozený nebo to není rozšíření.“ Po otevření vaultu na rozšíření, která potřebují
 pozornost, upozorní stavový řádek; když jich je víc, napíše jejich počet a podrobnosti jsou u položek.
+Když se hláška do stavového řádku nevejde, ustoupí jí ostatní údaje, a teprve pak se zkrátí; celý text
+je v bublině po najetí myší.
 
 „Schválit novou verzi“ (u nového souboru „Schválit soubor“) se nejdřív zeptá. Dotaz vypíše název
 rozšíření, oprávnění, která začnou platit (Čtení poznámek, Změna poznámek, Přístup k síti), cestu
@@ -349,9 +351,11 @@ Schválit jde jen soubor otevřeného vaultu.
 Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `config.toml` neplatí a schválit
 je nejde. Rozšíření vypnuté ve společném nastavení vault nezapne: přepínač „Zapnuté“ je u něj
 zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Položka s oprávněními ve vaultu má
-pod souhrnem poznámku „Oprávnění zapsaná ve vaultu se nepoužijí.“ Odkaz „Otevřít ve společném
-nastavení“ u ní i u zamčeného přepínače přepne „Platí pro“ na Všechny vaulty a rozbalí tam stejné
-rozšíření; když tam není, předvyplní novou položku s vypnutými oprávněními.
+pod souhrnem poznámku „Oprávnění zapsaná ve vaultu se nepoužijí.“ Rozbalená místo ní vyjmenuje, co je
+ve vaultu zapsané, a „Odebrat z vaultu“ tato oprávnění i s otiskem z jeho `config.toml` smaže (ostatní
+volby položky zůstanou, „Zpět“ v hlášce je vrátí). Odkaz „Otevřít ve společném nastavení“ přepne
+„Platí pro“ na Všechny vaulty a rozbalí tam stejné rozšíření; když tam není, předvyplní novou položku
+s vypnutými oprávněními.
 
 ## Pohledy
 

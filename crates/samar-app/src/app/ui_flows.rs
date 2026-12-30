@@ -4383,15 +4383,22 @@ fn the_vault_page_links_to_the_shared_extension() {
     let mut live = Live::new();
     let goto = Message::Settings(SettingsMessage::Goto("extensions"));
     let toggle = Message::Settings(SettingsMessage::List("extensions", ListMessage::Toggle(0)));
-    // Odkaz pod hlavičkou i pod zamčeným přepínačem vede na stejné místo.
-    for id in [
-        super::focus_ring::stop_id("shared", "extensions-0"),
-        super::focus_ring::stop_id("shared-on", "extensions"),
+    let note = "Oprávnění zapsaná ve vaultu se nepoužijí.";
+    // Odkaz pod sbalenou hlavičkou i pod zamčeným přepínačem vede na stejné místo.
+    for (id, open) in [
+        (super::focus_ring::stop_id("shared", "extensions-0"), false),
+        (super::focus_ring::stop_id("shared-on", "extensions"), true),
     ] {
         let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Vault)));
         live.send(&mut app, goto.clone());
-        assert!(shows(&app, "Oprávnění zapsaná ve vaultu se nepoužijí."));
-        live.send(&mut app, toggle.clone());
+        assert!(shows(&app, note));
+        if open {
+            live.send(&mut app, toggle.clone());
+            // Rozbalená položka mluví o oprávněních jednou, vlastním řádkem.
+            assert!(!shows(&app, note));
+            assert!(shows(&app, "Zapsáno ve vaultu, neplatí: změna poznámek"));
+        }
+        assert_eq!(count_texts(&app, "Otevřít ve společném nastavení"), 1);
         live.tab_to(&mut app, &id);
         live.named(&mut app, Named::Enter);
         assert_eq!(app.settings.as_ref().unwrap().scope, Scope::Global);
@@ -4402,6 +4409,125 @@ fn the_vault_page_links_to_the_shared_extension() {
             Message::Settings(SettingsMessage::List("extensions", ListMessage::Done)),
         );
     }
+}
+
+/// Kolikrát je text `label` v rozhraní.
+fn count_texts(app: &Samar, label: &'static str) -> usize {
+    let count = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let seen = std::sync::Arc::clone(&count);
+    let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+    let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Point> {
+        if matches!(candidate, Candidate::Text { content, .. } if content == label) {
+            *seen.lock().unwrap() += 1;
+        }
+        None
+    });
+    *count.lock().unwrap()
+}
+
+#[test]
+fn an_open_vault_item_shows_rights_in_one_line() {
+    use super::focus_ring::stop_id;
+    let config = "[extensions.slova]\nenabled = false\nread = true\nwrite = true\n";
+    let dir = vault_dir(&[("a.md", "x"), (".samar/config.toml", config)]);
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    let mut live = Live::new();
+    let goto = Message::Settings(SettingsMessage::Goto("extensions"));
+    live.send(&mut app, goto);
+    let toggle = ListMessage::Toggle(0);
+    list_message(&mut app, &mut live, "extensions", toggle);
+    let written = "Zapsáno ve vaultu, neplatí: čtení poznámek, změna poznámek";
+    let link = "Otevřít ve společném nastavení";
+    assert!(shows(&app, written));
+    assert_eq!(count_texts(&app, link), 1);
+    for label in [
+        "Čtení poznámek",
+        "Změna poznámek",
+        "Přístup k síti",
+        "Otisk souboru",
+    ] {
+        assert!(!shows(&app, label), "{label}");
+    }
+    live.tab_to(&mut app, &stop_id("drop-rights", "extensions"));
+    live.named(&mut app, Named::Enter);
+    assert_eq!(config_of(&dir), "[extensions.slova]\nenabled = false\n");
+    assert!(shows(&app, "Oprávnění se nastavují ve společném nastavení"));
+    assert!(!shows(&app, "Odebrat z vaultu"));
+    assert_eq!(count_texts(&app, link), 1);
+}
+
+#[test]
+fn the_note_about_the_vault_list_is_not_indented() {
+    let (_dir, mut app) = rules_page();
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(
+        super::settings::Scope::Global,
+    )));
+    let mut live = Live::new();
+    show_rules(&mut live, &mut app);
+    let note = live.visible(&app, "Otevřený vault má vlastní seznam");
+    let empty = live.visible(&app, "Režim editoru podle složky");
+    assert_eq!(note.expect("poznámka").x, empty.expect("název").x);
+}
+
+/// Hláška má přednost před údaji, zkrátí se podle šířky okna a leží v prvku s bublinou.
+#[test]
+fn a_notice_fits_the_status_bar_at_common_widths() {
+    let dir = vault_dir(&[("a.md", "pár slov\n")]);
+    let folder = dir.path().join(".samar/extensions");
+    fs::create_dir_all(&folder).unwrap();
+    for name in ["a", "b", "c"] {
+        fs::write(folder.join(format!("{name}.wasm")), "x").unwrap();
+    }
+    let mut app = app();
+    // Otevření poznámky po startu hlášku nechá, pozdější klik na poznámku ji zavře.
+    let _ = app.open_from_argument(&dir.path().join("a.md"));
+    let whole = "3 rozšíření potřebují pozornost (Nastavení → Rozšíření)";
+    assert_eq!(app.notice.as_deref(), Some(whole));
+    // Začátek hlášky `start` ve stavovém řádku: text a jestli je celý v bublině.
+    let shown = |app: &Samar, width: f32, start: &'static str| -> (String, bool) {
+        let found = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), None)));
+        let seen = std::sync::Arc::clone(&found);
+        let bubble = iced::widget::Id::new(crate::bubble::BUBBLE_ID);
+        let mut ui = Simulator::with_size(Settings::default(), Size::new(width, 800.0), app.view());
+        let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Point> {
+            let mut seen = seen.lock().unwrap();
+            match candidate {
+                Candidate::Container {
+                    id: Some(id),
+                    bounds,
+                    ..
+                } if *id == bubble => seen.0.push(bounds),
+                Candidate::Text {
+                    content, bounds, ..
+                } if content.starts_with(start) => seen.1 = Some((content.to_owned(), bounds)),
+                _ => {}
+            }
+            None
+        });
+        let found = found.lock().unwrap();
+        let (text, bounds) = found.1.clone().expect("hláška ve stavovém řádku");
+        assert!(bounds.x + bounds.width <= width, "{text}");
+        (text, found.0.contains(&bounds))
+    };
+    let start = "3 rozšíření potřebují pozornost";
+    for width in [1100.0, 1280.0] {
+        assert_eq!(shown(&app, width, start), (whole.to_owned(), true));
+    }
+    let single = "Rozšíření slova se změnilo, schval novou verzi (Nastavení → Rozšíření)";
+    app.notice = Some(single.to_owned());
+    let (text, tipped) = shown(&app, 1280.0, "Rozšíření slova");
+    assert!(tipped && text == single, "{text}");
+    // Dlouhá chyba se zkrátí v každém okně.
+    app.notice = Some(format!("Chyba {}", "dlouhá ".repeat(60)));
+    for width in [1100.0, 1280.0] {
+        let (text, tipped) = shown(&app, width, "Chyba");
+        assert!(tipped && text.ends_with('…'), "{text}");
+    }
+    assert!(!shows(&app, "uloženo"));
+    app.notice = None;
+    assert!(shows(&app, "uloženo"));
 }
 
 /// Zapne modul a otevře v Nastavení místo s volbou `key`.

@@ -34,15 +34,18 @@ impl ExtensionState {
     }
 }
 
+/// Delší hláška o jediném rozšíření (dlouhý název) by ve stavovém řádku přišla o smysl.
+const SINGLE_CHARS: usize = 90;
+
 /// Upozornění na rozšíření do jednoho řádku; `problems` jsou hlášky podle rozšíření. Jedinou
-/// hlášku ukáže celou, když se vejde, jinak jen kolika rozšíření se to týká.
+/// hlášku ukáže celou, není-li moc dlouhá, jinak jen kolika rozšíření se to týká.
 fn attention(problems: &[Vec<String>]) -> Option<String> {
     if problems.is_empty() {
         return None;
     }
     if let [only] = problems
         && let [message] = only.as_slice()
-        && message.chars().count() <= super::notice::MAX_CHARS
+        && message.chars().count() <= SINGLE_CHARS
     {
         return Some(message.clone());
     }
@@ -52,7 +55,7 @@ fn attention(problems: &[Vec<String>]) -> Option<String> {
         "rozšíření potřebují pozornost",
         "rozšíření potřebuje pozornost",
     );
-    Some(format!("{count}: Nastavení → Bloky a skripty → Rozšíření"))
+    Some(format!("{count} (Nastavení → Rozšíření)"))
 }
 
 /// Přístup rozšíření k vaultu: poznámky z indexu, čtení a zápis jen `.md` mimo skryté složky.
@@ -387,7 +390,7 @@ mod tests {
         // Dvě hlášky k jednomu rozšíření by se do řádku nevešly.
         assert_eq!(
             notice,
-            "1 rozšíření potřebuje pozornost: Nastavení → Bloky a skripty → Rozšíření"
+            "1 rozšíření potřebuje pozornost (Nastavení → Rozšíření)"
         );
         app.open_note("a.md");
         let _ = app.update(Message::Noop);
@@ -405,7 +408,7 @@ mod tests {
         let notice = changed.notice.clone().unwrap_or_default();
         assert_eq!(
             notice,
-            "Rozšíření slova se změnilo, schval novou verzi: Nastavení → Bloky a skripty → Rozšíření"
+            "Rozšíření slova se změnilo, schval novou verzi (Nastavení → Rozšíření)"
         );
         changed.open_note("a.md");
         let _ = changed.update(Message::Noop);
@@ -494,11 +497,7 @@ mod tests {
     #[test]
     fn problems_make_one_short_notice_that_opening_a_note_keeps() {
         let bad: &[u8] = b"text";
-        let summary = |count: &str| {
-            Some(format!(
-                "{count} pozornost: Nastavení → Bloky a skripty → Rozšíření"
-            ))
-        };
+        let summary = |count: &str| Some(format!("{count} pozornost (Nastavení → Rozšíření)"));
         let names = ["a", "b", "c", "d", "e"];
         for (count, expected) in [
             (2, summary("2 rozšíření potřebují")),

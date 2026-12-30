@@ -1213,7 +1213,7 @@ impl Samar {
         });
         let origin = (!secret).then(|| {
             let shared = *scope == Scope::Global || modules::global_only(key);
-            self.origin_line(origin(state.own, state.inherited, shared), reset_link)
+            self.origin_line(origin(state.own, state.inherited, shared), reset_link, None)
         });
         // Původ hodnoty má celou šířku karty: vedle širokého prvku (barvy) by se odkaz zalomil
         // a řádek po změně poskočil.
@@ -1244,17 +1244,19 @@ impl Samar {
         (!dependency.met(&state.value, explicit)).then_some(dependency.reason)
     }
 
-    /// Řádek pod volbou: odkud hodnota je a návrat o vrstvu níž. Místo má i prázdný, aby stránka
-    /// po změně hodnoty neposkočila.
+    /// Řádek pod volbou: odkud hodnota je, návrat o vrstvu níž a poznámka. Místo má i prázdný,
+    /// aby stránka po změně hodnoty neposkočila; výplň je poslední, jinak by texty odsadila.
     pub(super) fn origin_line<'a>(
         &self,
         origin: Option<&str>,
         reset: Option<Element<'a, Message>>,
+        note: Option<Element<'a, Message>>,
     ) -> iced::widget::Row<'a, Message> {
         let height = (style::small_size(self.theme.font.size) * 1.3).ceil();
         row![]
             .push(origin.map(|origin| self.small(origin.to_owned(), self.theme.colors.muted)))
             .push(reset)
+            .push(note)
             .push(Space::new().height(height))
             .spacing(10)
             .align_y(Alignment::Center)
@@ -2105,14 +2107,13 @@ impl Samar {
                 ),
             ));
         }
-        let mut line = self.origin_line(origin, reset);
-        if let Some(vault) = vault.filter(|_| shared_view) {
-            line = line.push(self.small(
+        let note = vault.filter(|_| shared_view).map(|vault| {
+            self.small(
                 format!("Otevřený vault má vlastní nastavení: {}", state(vault)),
                 c.accent,
-            ));
-        }
-        container(line.spacing(10).align_y(Alignment::Center).wrap())
+            )
+        });
+        container(self.origin_line(origin, reset, note).wrap())
             .padding(iced::Padding::ZERO.left(BADGE + BADGE_GAP))
             .into()
     }
