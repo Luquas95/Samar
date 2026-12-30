@@ -86,6 +86,8 @@
     <!-- Synchronizace: stav -->
     <string name="settings_sync_section_status">Stav</string>
     <string name="settings_sync_now">Synchronizovat teď</string>
+    <string name="settings_sync_now_no_password">Chybí heslo. Doplň ho níže.</string>
+    <string name="settings_sync_now_refused">%1$s Oprav to níže.</string>
     <string name="settings_sync_status_running">Synchronizace probíhá…</string>
     <string name="settings_sync_status_waiting">Čeká na připojení k síti…</string>
     <string name="settings_sync_status_never">Synchronizace ještě neproběhla.</string>
@@ -188,6 +190,7 @@
     <string name="settings_modules_depends">Potřebuje: %1$s</string>
     <string name="settings_modules_confirm_title">Vypnout modul %1$s?</string>
     <string name="settings_modules_confirm_text">Vypnou se i moduly, které na něm závisí: %1$s.</string>
+    <string name="settings_modules_confirm_sync">Připojení k serveru je nastavené. Po vypnutí modulu tu synchronizaci nepůjde spustit ani změnit. Synchronizace na pozadí se zastaví. Připojení zůstane uložené a po zapnutí modulu se synchronizace na pozadí podle nastavení obnoví.</string>
     <string name="settings_modules_confirm_action">Vypnout</string>
     <string name="settings_module_off">Modul %1$s je vypnutý.</string>
     <string name="settings_module_off_hint">Zapnout ho jde v Nastavení → Moduly.</string>

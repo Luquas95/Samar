@@ -40,11 +40,7 @@ impl Startup {
     }
 
     fn new(table: &toml::Table, place: Option<WindowPlace>) -> Self {
-        let value = |setting: &Setting| {
-            lookup(table, setting.key)
-                .and_then(|value| setting.parse(value).ok())
-                .unwrap_or_else(|| setting.default.clone())
-        };
+        let value = |setting: &Setting| setting_value(table, setting);
         let window = window_settings();
         let option = |key: &str| window.iter().find(|s| s.key == key).map(value);
         let number = |key, default: f32| match option(key) {
@@ -97,6 +93,8 @@ pub(crate) struct Frame {
     right: Option<f32>,
     /// Naposledy převzaté volby panelů: šířka levého, pravého a pamatování.
     applied: Option<(i64, i64, bool)>,
+    /// Vault, kterému šířky patří (klíč v `ui-state.toml`).
+    vault: Option<String>,
 }
 
 impl Frame {
@@ -192,10 +190,17 @@ impl Samar {
             width(RIGHT_WIDTH_KEY),
             self.remember_panels(),
         );
-        let before = self.frame.applied.replace(options);
-        let changed = |new: i64, old: Option<i64>| old.unwrap_or(0) != new;
-        let mut left = changed(options.0, before.map(|b| b.0));
-        let mut right = changed(options.1, before.map(|b| b.1));
+        let vault = self.layout_key();
+        // Jiný vault: šířky dosavadního se uloží a nový začíná ze svého nastavení.
+        let switched = self.frame.applied.is_none() || self.frame.vault != vault;
+        if switched {
+            self.store_panels();
+        }
+        let before = self.frame.applied.replace(options).filter(|_| !switched);
+        self.frame.vault = vault;
+        let changed = |new: i64, old: Option<i64>| old != Some(new);
+        let left = changed(options.0, before.map(|b| b.0));
+        let right = changed(options.1, before.map(|b| b.1));
         let set = |width: i64| (width > 0).then(|| (width as f32).max(MIN_PANEL_WIDTH));
         if left {
             self.frame.left = set(options.0);
@@ -203,23 +208,19 @@ impl Samar {
         if right {
             self.frame.right = set(options.1);
         }
-        // Po startu má zapamatovaná šířka přednost před nastavenou.
-        if before.is_none() && options.2 {
-            let saved = self
-                .ui_state_path
-                .as_deref()
-                .and_then(|path| UiState::load(path).panels)
-                .unwrap_or_default();
+        if switched && options.2 {
+            // Po otevření má zapamatovaná šířka přednost před nastavenou.
+            let saved = self.saved_panels();
             let usable =
                 |width: Option<f32>| width.filter(|w| w.is_finite() && *w >= MIN_PANEL_WIDTH);
-            if let Some(width) = usable(saved.left) {
-                self.frame.left = Some(width);
-                left = true;
-            }
-            if let Some(width) = usable(saved.right) {
-                self.frame.right = Some(width);
-                right = true;
-            }
+            self.frame.left = usable(saved.left).or(self.frame.left);
+            self.frame.right = usable(saved.right).or(self.frame.right);
+        } else if !switched {
+            // Šířku výslovně vrácenou na „automaticky“ nesmí po startu přebít zapamatovaná.
+            self.forget_panels(
+                left && self.frame.left.is_none(),
+                right && self.frame.right.is_none(),
+            );
         }
         if left || right {
             // Šířka vrácená na výchozí je zase poměr k oknu.
@@ -325,35 +326,111 @@ impl Samar {
     }
 
     fn save_frame(&self) {
-        let Some(path) = &self.ui_state_path else {
-            return;
-        };
-        let window = matches!(
+        self.store_panels();
+        let remember = matches!(
             self.option_value(REMEMBER_WINDOW_KEY),
             Some((Value::Bool(true), _))
         );
-        let panels = self.remember_panels();
-        if !window && !panels {
-            return;
-        }
-        let mut state = UiState::load(path);
-        if window && let Some(size) = self.frame.window {
+        if let (Some(path), Some(size), true) = (&self.ui_state_path, self.frame.window, remember) {
+            let mut state = UiState::load(path);
             state.window = Some(WindowPlace {
                 width: size.width,
                 height: size.height,
                 x: self.frame.position.map(|p| p.x),
                 y: self.frame.position.map(|p| p.y),
             });
+            // Stav okna je jen pohodlí, nepovedené uložení konec aplikace nezdrží.
+            let _ = state.save(path);
         }
-        if panels {
-            state.panels = Some(PanelWidths {
-                left: self.frame.left,
-                right: self.frame.right,
+    }
+
+    /// Šířky panelů zapamatované pro vault, kterému právě patří `frame`.
+    fn saved_panels(&self) -> PanelWidths {
+        match (&self.ui_state_path, &self.frame.vault) {
+            (Some(path), Some(vault)) => UiState::load(path).panel_widths(vault),
+            _ => PanelWidths::default(),
+        }
+    }
+
+    /// Uloží šířky panelů vaultu, kterému patří, má-li si je pamatovat. Šířka, kterou aplikace
+    /// nezná (panel podle poměru k oknu), dřív uloženou nepřepíše.
+    fn store_panels(&self) {
+        let remember = self.frame.applied.is_some_and(|(.., remember)| remember);
+        let known = self.frame.left.is_some() || self.frame.right.is_some();
+        if remember && known {
+            self.write_panels(|widths| PanelWidths {
+                left: self.frame.left.or(widths.left),
+                right: self.frame.right.or(widths.right),
             });
         }
-        // Stav okna je jen pohodlí, nepovedené uložení konec aplikace nezdrží.
-        let _ = state.save(path);
     }
+
+    /// Zapomene uložené šířky, které uživatel vrátil na „automaticky“.
+    fn forget_panels(&self, left: bool, right: bool) {
+        let saved = self.saved_panels();
+        if (left && saved.left.is_some()) || (right && saved.right.is_some()) {
+            self.write_panels(|widths| PanelWidths {
+                left: widths.left.filter(|_| !left),
+                right: widths.right.filter(|_| !right),
+            });
+        }
+    }
+
+    fn write_panels(&self, change: impl FnOnce(PanelWidths) -> PanelWidths) {
+        let (Some(path), Some(vault)) = (&self.ui_state_path, &self.frame.vault) else {
+            return;
+        };
+        let mut state = UiState::load(path);
+        let widths = change(state.panel_widths(vault));
+        if state.vault_panels.get(vault) != Some(&widths) {
+            state.vault_panels.insert(vault.clone(), widths);
+            // Šířky jsou jen pohodlí, nepovedené uložení nic nezdrží.
+            let _ = state.save(path);
+        }
+    }
+
+    /// Čeká hodnota `value` volby `key` na restart, protože aplikace běží s jinou?
+    pub(super) fn waits_for_restart(&self, key: &str, value: &Value) -> bool {
+        samar_settings::needs_restart(key)
+            && match key {
+                ANTIALIASING_KEY => super::gpu::msaa(&value.as_text()) != self.running.antialiasing,
+                _ => self
+                    .running
+                    .values
+                    .iter()
+                    .any(|(own, running)| *own == key && running != value),
+            }
+    }
+}
+
+/// Hodnoty voleb platných až po restartu, se kterými aplikace běží.
+#[derive(Debug, Default)]
+pub(crate) struct Running {
+    antialiasing: bool,
+    values: Vec<(&'static str, Value)>,
+}
+
+impl Running {
+    /// Přečte je ze společného nastavení `path`, stejně jako [`Startup`].
+    pub(super) fn load(path: Option<&std::path::Path>) -> Self {
+        let table = path
+            .and_then(|path| read_table(path).ok())
+            .unwrap_or_default();
+        Self {
+            antialiasing: Startup::new(&table, None).antialiasing,
+            values: window_settings()
+                .iter()
+                .map(|setting| (setting.key, setting_value(&table, setting)))
+                .collect(),
+        }
+    }
+}
+
+/// Hodnota volby v tabulce, neplatná nebo chybějící = výchozí.
+fn setting_value(table: &toml::Table, setting: &Setting) -> Value {
+    lookup(table, setting.key)
+        .and_then(|value| setting.parse(value).ok())
+        .unwrap_or_else(|| setting.default.clone())
 }
 
 /// Poměr dělení bez pevné šířky.
@@ -457,6 +534,101 @@ mod tests {
         let _ = app.update(Message::Resized(pane_grid::ResizeEvent { split, ratio }));
         let _ = app.exit();
         near(&start(), Area::LeftPanel, 400.0);
+    }
+
+    fn drag(app: &mut Samar, area: Area, width: f32) {
+        let (split, _, first) = app.split_of(area).unwrap();
+        let share = width / app.split_room(split).unwrap();
+        let ratio = if first { share } else { 1.0 - share };
+        let _ = app.update(Message::Resized(pane_grid::ResizeEvent { split, ratio }));
+    }
+
+    #[test]
+    fn every_vault_keeps_its_own_panel_widths() {
+        let remember = "[panels]\nremember-width = true\n";
+        let a = vault_dir(&[("a.md", "x"), (".samar/config.toml", remember)]);
+        let b = vault_dir(&[("b.md", "x")]);
+        let state = tempfile::tempdir().unwrap();
+        let file = state.path().join("ui-state.toml");
+        // Starší verze psala šířky společně.
+        std::fs::write(&file, "[panels]\nleft = 350.0\nright = 280.0\n").unwrap();
+        let start = |vault: &std::path::Path| {
+            let mut app = app();
+            app.ui_state_path = Some(file.clone());
+            let _ = app.update(Message::WindowSized(Size::new(1200.0, 800.0)));
+            let _ = app.update(Message::OpenVault(vault.to_owned()));
+            app
+        };
+        let near = |app: &Samar, area, width: f32| {
+            let real = panel_width(app, area);
+            assert!((real - width).abs() < 2.0, "{area:?}: {real} ≠ {width}");
+        };
+        // Start s B, přepnutí na A a zavření: šířky A se načtou a zůstanou.
+        let mut app = start(b.path());
+        let default = panel_width(&app, Area::LeftPanel);
+        let _ = app.update(Message::OpenVault(a.path().to_owned()));
+        near(&app, Area::LeftPanel, 350.0);
+        near(&app, Area::RightPanel, 280.0);
+        drag(&mut app, Area::LeftPanel, 400.0);
+        // B má po přepnutí svou výchozí šířku, ne ruční z A, a jeho zavření A nepřepíše.
+        let _ = app.update(Message::OpenVault(b.path().to_owned()));
+        near(&app, Area::LeftPanel, default);
+        assert!(!app.panel_fixed(Area::LeftPanel));
+        let _ = app.exit();
+        let mut app = start(a.path());
+        near(&app, Area::LeftPanel, 400.0);
+        near(&app, Area::RightPanel, 280.0);
+        // Ani neznámá šířka uloženou nesmaže.
+        app.frame.left = None;
+        let _ = app.exit();
+        near(&start(a.path()), Area::LeftPanel, 400.0);
+    }
+
+    #[test]
+    fn a_width_returned_to_automatic_is_forgotten() {
+        let config =
+            |width: i64| format!("[panels]\nleft-width = {width}\nremember-width = true\n");
+        let dir = vault_dir(&[("a.md", "x"), (".samar/config.toml", &config(300))]);
+        let state = tempfile::tempdir().unwrap();
+        let start = || {
+            let mut app = app();
+            app.ui_state_path = Some(state.path().join("ui-state.toml"));
+            let _ = app.update(Message::WindowSized(Size::new(1200.0, 800.0)));
+            let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+            app
+        };
+        let mut app = start();
+        drag(&mut app, Area::LeftPanel, 400.0);
+        let _ = app.exit();
+        let mut app = start();
+        assert!(app.panel_fixed(Area::LeftPanel));
+        std::fs::write(dir.path().join(".samar/config.toml"), config(0)).unwrap();
+        app.reload_config();
+        assert!(!app.panel_fixed(Area::LeftPanel));
+        let _ = app.exit();
+        assert!(!start().panel_fixed(Area::LeftPanel));
+    }
+
+    #[test]
+    fn options_read_at_the_start_wait_for_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        std::fs::write(
+            &file,
+            "[appearance]\nantialiasing = \"on\"\n[window]\nwidth = 900\n",
+        )
+        .unwrap();
+        let mut app = app();
+        app.running = Running::load(Some(&file));
+        let text = |value: &str| Value::Text(value.to_owned());
+        if std::env::var_os("SAMAR_MSAA").is_none() {
+            assert!(app.waits_for_restart(ANTIALIASING_KEY, &text("off")));
+        }
+        assert!(!app.waits_for_restart(ANTIALIASING_KEY, &text("on")));
+        assert!(app.waits_for_restart(WINDOW_WIDTH_KEY, &Value::Int(1000)));
+        assert!(!app.waits_for_restart(WINDOW_WIDTH_KEY, &Value::Int(900)));
+        assert!(!app.waits_for_restart(WINDOW_HEIGHT_KEY, &Value::Int(800)));
+        assert!(!app.waits_for_restart(REMEMBER_WINDOW_KEY, &Value::Bool(true)));
     }
 
     #[test]

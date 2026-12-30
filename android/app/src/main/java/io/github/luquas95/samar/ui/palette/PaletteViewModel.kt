@@ -58,8 +58,8 @@ data class PaletteUiState(
 
 /** Jednorázové události palety. */
 sealed interface PaletteEvent {
-    /** Otevřít poznámku (denní poznámka). [templateProblem] = chyba šablony k ohlášení. */
-    data class OpenNote(val path: String, val templateProblem: String? = null) : PaletteEvent
+    /** Otevřít poznámku (denní poznámka). [templateProblem] = chyba šablony k ohlášení, [created] = právě se založila. */
+    data class OpenNote(val path: String, val templateProblem: String? = null, val created: Boolean = false) : PaletteEvent
 
     data class Failed(val text: String) : PaletteEvent
 
@@ -124,7 +124,7 @@ class PaletteViewModel(
                                 render = { template, notePath -> target.renderTemplate(template, notePath, now) },
                                 save = { notePath, text -> target.saveNote(notePath, text) },
                             )
-                        PaletteEvent.OpenNote(created.path, created.templateProblem)
+                        PaletteEvent.OpenNote(created.path, created.templateProblem, created = true)
                     }
                 } catch (error: SamarException) {
                     PaletteEvent.Failed(error.message.orEmpty())

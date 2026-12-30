@@ -160,6 +160,36 @@ class SyncViewModelTest {
         }
 
     @Test
+    fun syncNowWithoutPasswordSaysSoAtTheButton() =
+        runTest {
+            configStore.config = SyncConfig(vaultRoot = root, url = "https://dav.example.ts.net/a", user = "user@user.abc")
+            val model = model()
+            model.syncNow()
+            assertEquals(0, control.runs)
+            val first = model.state.value.refusal
+            assertEquals(SyncProblem.NO_PASSWORD, first?.problem)
+            assertEquals(SyncField.PASSWORD, first?.let { fieldOf(it.problem) })
+            // Další klepnutí skočí na pole znovu, psaní hlášku smaže.
+            model.syncNow()
+            assertTrue(model.state.value.refusal != first)
+            model.onPasswordDraft("heslo")
+            assertNull(model.state.value.refusal)
+            model.syncNow()
+            assertNull(model.state.value.refusal)
+            assertEquals(1, control.runs)
+        }
+
+    @Test
+    fun syncNowReportsProblemsOfDirtyForm() =
+        runTest {
+            val model = model()
+            model.onForm { it.copy(url = "https://dav.example.ts.net/a") }
+            model.syncNow()
+            assertEquals(SyncProblem.NO_USER, model.state.value.refusal?.problem)
+            assertEquals(0, control.runs)
+        }
+
+    @Test
     fun changingServerResetsApproval() =
         runTest {
             configStore.config = SyncConfig(vaultRoot = root, url = "https://dav.example.ts.net/a", user = "user@user.abc")

@@ -121,6 +121,14 @@ pub(super) fn extension_files(vault: &Vault) -> Vec<(String, PathBuf)> {
     files
 }
 
+/// Otisky souborů všech rozšíření ve vaultu podle názvu.
+pub(super) fn file_hashes(vault: &Vault) -> std::collections::BTreeMap<String, String> {
+    extension_files(vault)
+        .into_iter()
+        .filter_map(|(name, file)| Some((name, sha256_hex(&std::fs::read(file).ok()?))))
+        .collect()
+}
+
 /// Otisk souboru rozšíření `name` ve vaultu.
 pub(super) fn file_hash(vault: &Vault, name: &str) -> Result<String, String> {
     let file = extension_files(vault)
@@ -266,9 +274,26 @@ mod tests {
         app.open_note("a.md");
         let _ = app.update(Message::Noop);
         assert!(
-            output(&app)[0].contains("nemá oprávnění read"),
+            output(&app)[0].contains("ještě není schválený"),
             "{:?}",
             output(&app)
+        );
+        // Změněný soubor: blok i hláška řeknou, co se stalo.
+        let old = "0".repeat(64);
+        let (_dir, mut changed) = open_with(
+            "",
+            &format!("[extensions.slova]\nread = true\nsha256 = \"{old}\"\n"),
+        );
+        let notice = changed.notice.clone().unwrap_or_default();
+        assert!(notice.contains("se od schválení změnil"), "{notice}");
+        changed.open_note("a.md");
+        let _ = changed.update(Message::Noop);
+        assert!(
+            output(&changed)[0].contains(
+                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Rozšíření."
+            ),
+            "{:?}",
+            output(&changed)
         );
         let _ = app.update(Message::ToggleModule(crate::app::modules::ModuleToggle {
             id: crate::app::modules::EXTENSIONS,

@@ -7,8 +7,8 @@ use samar_core::settings::list::{Entry, Place};
 
 use super::focus_ring::{Arrows, neighbours, stop_id};
 use super::list_form::{
-    Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE, fields, is_named, is_on,
-    item_field_id, load, move_id, replaced_status, row_id, text_id, visible,
+    Approval, Field, FieldKind, HASH, ItemForm, ListMessage, ListState, TITLE, fields, is_named,
+    is_on, item_field_id, load, move_id, replaced_status, row_id, text_id, visible,
 };
 use super::pickers::{PickItem, without_md};
 use super::settings::{Block, Scope, SettingsMessage, SettingsWindow, field_id, open_item_id};
@@ -211,7 +211,13 @@ impl Samar {
             text(summary.clone())
                 .font(self.ui_font.font)
                 .size(size)
-                .color(style::color(c.fg))
+                .color(style::color(
+                    if self.approval(key, entry) == Approval::Fine {
+                        c.fg
+                    } else {
+                        c.warning
+                    }
+                ))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill),
         ]
@@ -252,6 +258,7 @@ impl Samar {
             };
             actions = actions.push(self.with_bubble(self.badge("upraveno ručně"), tip, None));
         }
+        actions = actions.push(self.approve_link(key, entry, locked));
         let moves = |up: bool| {
             let possible = if up { index > 0 } else { index + 1 < count };
             (possible && !locked && !is_named(key)).then(|| msg(key, ListMessage::Move(index, up)))
@@ -313,12 +320,18 @@ impl Samar {
     ) -> Element<'a, Message> {
         let c = &self.theme.colors;
         let summary = self.item_summary(key, entry);
+        let color = if self.approval(key, entry) == Approval::Fine {
+            c.muted
+        } else {
+            c.warning
+        };
         let mut line = row![
-            self.small(summary.clone(), c.muted),
+            self.small(summary.clone(), color),
             self.small("Ze společného nastavení".to_owned(), c.accent),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+        line = line.push(self.approve_link(key, entry, locked));
         if let (Place::Name(name), false) = (&entry.place, locked) {
             line = line.push(self.stop_link(
                 stop_id("override", name),
@@ -329,6 +342,35 @@ impl Samar {
             ));
         }
         self.item_frame(line.wrap().into(), false)
+    }
+
+    /// „Schválit novou verzi“ u rozšíření, jehož soubor není ten schválený.
+    fn approve_link<'a>(
+        &'a self,
+        key: &'static str,
+        entry: &Entry,
+        locked: bool,
+    ) -> Option<Element<'a, Message>> {
+        let Place::Name(name) = &entry.place else {
+            return None;
+        };
+        if locked || !self.can_approve(key, entry) {
+            return None;
+        }
+        let label = if self.approval(key, entry) == Approval::Changed {
+            "Schválit novou verzi"
+        } else {
+            "Schválit soubor"
+        };
+        Some(self.stop_link(
+            stop_id("approve", name),
+            label,
+            true,
+            msg(key, ListMessage::Approve(name.clone())),
+            format!(
+                "Povolit souboru {name}.wasm, jaký je teď ve složce .samar/extensions, nastavená oprávnění"
+            ),
+        ))
     }
 
     /// Pole rozbalené položky a co s ní dál.

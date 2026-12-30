@@ -60,7 +60,7 @@ fun NavGraphBuilder.tasksGraph(navController: NavHostController) {
         }
         CalendarScreen(
             onBack = { navController.navigateUp() },
-            onOpenNote = openNote,
+            onOpenNote = { path, line, created -> navController.navigate(Route.Editor(path, line, write = created)) },
             onOpenTasks = {
                 if (!navController.popBackStack(Route.Tasks, inclusive = false)) {
                     navController.navigate(Route.Tasks) { launchSingleTop = true }

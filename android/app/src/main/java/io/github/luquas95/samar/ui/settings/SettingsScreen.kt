@@ -135,6 +135,7 @@ internal fun settingsViewModel(owner: ViewModelStoreOwner, initialSection: Strin
                     SettingsViewModel(
                         app.vaultManager.current.map { vault -> vault?.let { VaultSettingsBackend(it, app.vaultManager) } },
                         initialSection,
+                        syncConnected = { SyncServices.get(app).config.load().url.isNotBlank() },
                     )
                 }
             },
@@ -286,7 +287,15 @@ private fun SettingsScreen(state: SettingsUiState, device: DeviceValues, actions
         SamarAlertDialog(
             onDismissRequest = viewModel::dismissConfirm,
             title = { Text(stringResource(R.string.settings_modules_confirm_title, confirm.name)) },
-            text = { Text(stringResource(R.string.settings_modules_confirm_text, confirm.dependents.joinToString(", "))) },
+            text = {
+                Text(
+                    if (confirm.connected) {
+                        stringResource(R.string.settings_modules_confirm_sync)
+                    } else {
+                        stringResource(R.string.settings_modules_confirm_text, confirm.dependents.joinToString(", "))
+                    },
+                )
+            },
             confirmButton = { TextButton(onClick = viewModel::confirmModuleOff) { Text(stringResource(R.string.settings_modules_confirm_action)) } },
             dismissButton = { TextButton(onClick = viewModel::dismissConfirm) { Text(stringResource(R.string.action_cancel)) } },
         )
@@ -641,6 +650,7 @@ private fun ModuleHeader(id: String, state: SettingsUiState, viewModel: Settings
             enabled = state.saving.none { it.startsWith("module:") },
             onChange = { viewModel.toggleModule(module.id, it) },
             dot = true,
+            wholeRow = false,
         )
     }
 }

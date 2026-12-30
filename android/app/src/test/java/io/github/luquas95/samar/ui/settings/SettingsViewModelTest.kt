@@ -282,6 +282,35 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun turningOffConnectedSyncAsksFirst() =
+        runTest {
+            val backend = FakeSettingsBackend()
+            var connected = true
+            val model = SettingsViewModel(MutableStateFlow(backend), syncConnected = { connected })
+            fun syncOn() = model.state.value.modules.first { it.id == ModuleIds.SYNC }.enabled
+            model.toggleModule(ModuleIds.SYNC, true)
+            assertNull(model.state.value.confirm)
+            assertTrue(syncOn())
+
+            model.toggleModule(ModuleIds.SYNC, false)
+            assertEquals(true, model.state.value.confirm?.connected)
+            assertTrue(syncOn())
+            model.dismissConfirm()
+            assertTrue(syncOn())
+            model.toggleModule(ModuleIds.SYNC, false)
+            model.confirmModuleOff()
+            assertNull(model.state.value.confirm)
+            assertFalse(syncOn())
+
+            // Bez připojení se neptá.
+            connected = false
+            model.toggleModule(ModuleIds.SYNC, true)
+            model.toggleModule(ModuleIds.SYNC, false)
+            assertNull(model.state.value.confirm)
+            assertFalse(syncOn())
+        }
+
+    @Test
     fun searchResultOpensSectionAndFocusesSetting() =
         runTest {
             val model = SettingsViewModel(MutableStateFlow(FakeSettingsBackend()))

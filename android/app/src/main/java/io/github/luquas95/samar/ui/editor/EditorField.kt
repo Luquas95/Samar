@@ -418,6 +418,8 @@ internal fun EditorField(
     formulas: Boolean = true,
     hidden: Boolean = false,
     focusOnStart: Boolean = false,
+    startWriting: Boolean = false,
+    onWritingStarted: () -> Unit = {},
     header: @Composable () -> Unit = {},
 ) {
     // Ustálená paleta (ne prolínaná při přepnutí tématu): zvýraznění se přepočítá jen jednou.
@@ -523,12 +525,16 @@ internal fun EditorField(
         awaitSettled(view)
         scrollToOffset(view, restoreAnchor, 0f)
     }
-    // Nová prázdná poznámka: rovnou psát.
+    // Nová poznámka (prázdná, nebo právě založená se šablonou): rovnou psát.
     LaunchedEffect(attached) {
         val view = editor ?: return@LaunchedEffect
-        if (!attached || !focusOnStart || hidden || source.length > 0) return@LaunchedEffect
+        if (!attached || !focusOnStart || hidden || !focusesOnOpen(source.length, startWriting)) return@LaunchedEffect
         awaitSettled(view)
-        if (view.requestFocus()) view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view, 0)
+        // Během přechodu mezi obrazovkami pole fokus dostat nemusí: zkusit to i v dalších snímcích.
+        var tries = FOCUS_TRIES
+        while (!view.requestFocus() && --tries > 0) withFrameNanos { }
+        onWritingStarted()
+        if (view.hasFocus()) view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view, 0)
     }
     // Čtení: pole se skryje (klávesnice pryč), pozice se zapamatuje hned.
     LaunchedEffect(hidden, editor) {
@@ -824,6 +830,12 @@ private suspend fun fillInChunks(view: NoteEditText, source: PlatformTextSource,
         "text vložen po částech (${source.filledLength} znaků, $parts částí) za ${SystemClock.uptimeMillis() - started} ms, nejdelší část $longest ms",
     )
 }
+
+/** Kolik snímků se nová poznámka pokouší získat fokus. */
+private const val FOCUS_TRIES = 30
+
+/** Dostane pole klávesnici hned po otevření poznámky s [length] znaky? */
+internal fun focusesOnOpen(length: Int, startWriting: Boolean): Boolean = length == 0 || startWriting
 
 /** Klepnutí během vkládání po částech: po vložení celého textu kurzor na jeho místo a klávesnice. */
 private fun focusPendingTap(view: NoteEditText, source: PlatformTextSource) {

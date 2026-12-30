@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,8 +34,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -83,14 +87,14 @@ internal fun formatStamp(iso: String): String =
 private const val SHOWN_PATHS = 20
 
 /** [SyncControl] nad WorkManagerem. */
-private class WorkManagerSyncControl(private val context: Context) : SyncControl {
+private class WorkManagerSyncControl(private val context: Context, private val services: SyncServices) : SyncControl {
     override val manualState: Flow<ManualWorkState> = SyncScheduler.manualState(context)
 
     override fun runNow() = SyncScheduler.runNow(context)
 
     override fun cancelManual() = SyncScheduler.cancelManual(context)
 
-    override fun reschedule(config: SyncConfig, configured: Boolean) = SyncScheduler.apply(context, config, configured)
+    override fun reschedule(config: SyncConfig, configured: Boolean) = services.module.reschedule(config, configured)
 }
 
 /** Obrazovka Synchronizace s ViewModelem. */
@@ -107,7 +111,7 @@ fun SyncRoute(onBack: () -> Unit) {
                             configStore = services.config,
                             secrets = services.secrets,
                             runner = services.runner,
-                            control = WorkManagerSyncControl(app),
+                            control = WorkManagerSyncControl(app, services),
                             vaults =
                                 app.vaultManager.current.map { vault ->
                                     vault?.let { SyncVault(it.root, VaultSettingsBackend(it)) }
@@ -138,6 +142,20 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
             viewModel.saveOutcomeShown()
         }
     }
+    val list = rememberLazyListState()
+    val fields = remember { SyncField.entries.associateWith { FocusRequester() } }
+    // Synchronizace se nespustila: ukázat první chybné pole a dát mu klávesnici.
+    LaunchedEffect(state.refusal) {
+        val field = state.refusal?.let { fieldOf(it.problem) } ?: return@LaunchedEffect
+        // Formulář je poslední položka; mimo obrazovku složený není a fokus by neměl kam přijít.
+        list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+        withFrameNanos { }
+        try {
+            fields.getValue(field).requestFocus()
+        } catch (ignored: IllegalStateException) {
+            // Pole šifrování ve formuláři být nemusí; hláška u tlačítka zůstane.
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -149,7 +167,7 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         CenteredContent(modifier = Modifier.fillMaxSize().padding(padding)) { content ->
-            LazyColumn(modifier = content, contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(modifier = content, state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "status") { Column { StatusSection(state, viewModel) } }
                 val plan = state.sync.pendingPlan
                 if (plan != null && !state.busy) {
@@ -163,7 +181,7 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
                         }
                     }
                 }
-                item(key = "form") { Column { FormSection(state, viewModel) } }
+                item(key = "form") { Column { FormSection(state, viewModel, fields) } }
             }
         }
     }
@@ -199,6 +217,19 @@ private fun StatusSection(state: SyncUiState, viewModel: SyncViewModel) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
+        }
+        state.refusal?.let { refusal ->
+            val problem = stringResource(problemLabel(refusal.problem))
+            Text(
+                text =
+                    when {
+                        refusal.problem == SyncProblem.NO_PASSWORD -> stringResource(R.string.settings_sync_now_no_password)
+                        fieldOf(refusal.problem) != null -> stringResource(R.string.settings_sync_now_refused, problem)
+                        else -> problem
+                    },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         val interval = state.saved.intervalMinutes
         Text(
@@ -417,7 +448,7 @@ private fun DeletesSection(paths: List<String>, onConfirm: () -> Unit, onDecline
 
 /** Formulář: vault, server, přihlášení, šifrování, běh na pozadí. */
 @Composable
-private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
+private fun FormSection(state: SyncUiState, viewModel: SyncViewModel, fields: Map<SyncField, FocusRequester>) {
     val palette = LocalSamarPalette.current
     val form = state.form
     val enabled = !state.saving
@@ -452,7 +483,7 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
             enabled = enabled,
             isError = state.formProblems.any { it == SyncProblem.NO_URL || it == SyncProblem.BAD_URL || it == SyncProblem.HTTP_NOT_ALLOWED },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(fields.getValue(SyncField.URL)),
         )
         OutlinedTextField(
             value = form.user,
@@ -463,7 +494,7 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
             enabled = enabled,
             isError = SyncProblem.NO_USER in state.formProblems,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(fields.getValue(SyncField.USER)),
         )
         SecretField(
             value = state.passwordDraft,
@@ -473,6 +504,7 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
             enabled = enabled,
             isError = SyncProblem.NO_PASSWORD in state.formProblems,
             onForget = { viewModel.forgetSecret(SecretKind.PASSWORD) },
+            focus = fields.getValue(SyncField.PASSWORD),
         )
         Text(
             text = stringResource(R.string.settings_sync_password_desc),
@@ -513,6 +545,7 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel) {
                 enabled = enabled,
                 isError = state.formProblems.any { it == SyncProblem.NO_PASSPHRASE || it == SyncProblem.SHORT_PASSPHRASE },
                 onForget = { viewModel.forgetSecret(SecretKind.PASSPHRASE) },
+                focus = fields.getValue(SyncField.PASSPHRASE),
             )
         }
     }
@@ -582,6 +615,7 @@ private fun SecretField(
     enabled: Boolean,
     isError: Boolean,
     onForget: () -> Unit,
+    focus: FocusRequester,
 ) {
     var visible by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -603,7 +637,7 @@ private fun SecretField(
                     Text(stringResource(if (visible) R.string.settings_sync_secret_hide else R.string.settings_sync_secret_show))
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
         if (stored) {
             TextButton(onClick = onForget, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {

@@ -37,6 +37,7 @@ fun NavGraphBuilder.editorGraph(navController: NavHostController) {
                     initialLine = route.line,
                     handle = createSavedStateHandle(),
                     lastNotes = PrefsLastNoteStore(app),
+                    startWriting = route.write,
                 )
             }
 

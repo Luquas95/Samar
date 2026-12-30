@@ -422,7 +422,10 @@ private fun TextOption(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -
     )
 }
 
-/** Přepínač s popisem jako řádek (zapnutí modulu): celý řádek je jeden dotykový cíl. */
+/**
+ * Přepínač s popisem jako řádek (zapnutí modulu). S [wholeRow] je celý řádek jeden dotykový cíl,
+ * bez něj přepíná jen přepínač vpravo, aby se klepnutím vedle nic nestalo.
+ */
 @Composable
 internal fun ToggleLine(
     title: String,
@@ -431,15 +434,22 @@ internal fun ToggleLine(
     enabled: Boolean,
     onChange: (Boolean) -> Unit,
     dot: Boolean = false,
+    wholeRow: Boolean = true,
 ) {
     val palette = LocalSamarPalette.current
+    val rowToggle =
+        if (wholeRow) {
+            Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+        } else {
+            Modifier
+        }
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = RowMinHeight)
-                    .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+                    .then(rowToggle)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -453,7 +463,16 @@ internal fun ToggleLine(
                     Text(description, style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 }
             }
-            Switch(checked = checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.themeGlow(enabled = checked, cornerRadius = 16.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onChange.takeUnless { wholeRow },
+                enabled = enabled,
+                // Samostatný přepínač nemá u sebe název, čtečka ho dostane tady.
+                modifier =
+                    Modifier
+                        .themeGlow(enabled = checked, cornerRadius = 16.dp)
+                        .then(if (wholeRow) Modifier else Modifier.semantics { contentDescription = title }),
+            )
         }
         HorizontalDivider(color = palette.border)
     }

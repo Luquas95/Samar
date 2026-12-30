@@ -82,7 +82,8 @@ data class CalendarUiState(
 }
 
 sealed interface CalendarEvent {
-    data class OpenNote(val path: String, val line: Int?) : CalendarEvent
+    /** [created] = poznámka se právě založila, editor má rovnou dostat klávesnici. */
+    data class OpenNote(val path: String, val line: Int?, val created: Boolean = false) : CalendarEvent
 }
 
 /**
@@ -243,7 +244,7 @@ class CalendarViewModel(
                     createdPath = note.path
                     val fromFolder = result.template
                     if (fromFolder == null) {
-                        open(note.path, null)
+                        open(note.path, null, created = true)
                         reloadMarks()
                         return@launch
                     }
@@ -291,7 +292,7 @@ class CalendarViewModel(
         val pending = state.value.pending ?: return
         state.update { it.copy(pending = null) }
         if (pending.created) {
-            open(pending.path, null)
+            open(pending.path, null, created = true)
             reloadMarks()
         }
     }
@@ -326,7 +327,7 @@ class CalendarViewModel(
                 }
             } else {
                 // Neuloženo = poznámku mezitím změnil jiný program; editor ukáže její obsah.
-                open(path, if (saved.saved) line else null)
+                open(path, if (saved.saved) line else null, created = saved.saved)
             }
         } catch (error: SamarException) {
             state.update { it.copy(failure = OpenFailure(error.toUiMessage(), path)) }
@@ -339,18 +340,18 @@ class CalendarViewModel(
     fun acknowledgeFilled() {
         val filled = state.value.filled ?: return
         state.update { it.copy(filled = null) }
-        open(filled.path, filled.line)
+        open(filled.path, filled.line, created = true)
     }
 
     /** Zavření chyby; s [openFallback] se otevře už založená (prázdná) poznámka. */
     fun dismissFailure(openFallback: Boolean) {
         val failure = state.value.failure ?: return
         state.update { it.copy(failure = null) }
-        if (openFallback) failure.fallbackPath?.let { open(it, null) }
+        if (openFallback) failure.fallbackPath?.let { open(it, null, created = true) }
     }
 
-    private fun open(path: String, line: Int?) {
-        eventChannel.trySend(CalendarEvent.OpenNote(path, line))
+    private fun open(path: String, line: Int?, created: Boolean = false) {
+        eventChannel.trySend(CalendarEvent.OpenNote(path, line, created))
     }
 
     private fun reloadMarks() {

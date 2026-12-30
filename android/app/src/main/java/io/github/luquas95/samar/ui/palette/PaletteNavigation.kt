@@ -32,11 +32,11 @@ fun NavGraphBuilder.paletteGraph(navController: NavHostController) {
         PaletteScreen(
             viewModel = viewModel,
             onCommand = { command -> runCommand(navController, command, route.path) },
-            onOpenNote = { path, problem ->
+            onOpenNote = { path, problem, created ->
                 if (problem != null) {
                     Toast.makeText(context, resources.getString(R.string.palette_template_failed, problem), Toast.LENGTH_LONG).show()
                 }
-                navController.navigate(Route.Editor(path)) {
+                navController.navigate(Route.Editor(path, write = created)) {
                     popUpTo<Route.Palette> { inclusive = true }
                     launchSingleTop = true
                 }

@@ -486,6 +486,8 @@ internal fun EditorScreen(
                                     formulas = features.math,
                                     hidden = ui.reading,
                                     focusOnStart = true,
+                                    startWriting = viewModel.startWriting,
+                                    onWritingStarted = viewModel::writingStarted,
                                     header = {
                                         if (features.properties) {
                                             PropertiesPanel(

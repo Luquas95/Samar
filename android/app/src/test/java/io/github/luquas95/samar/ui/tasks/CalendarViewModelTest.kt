@@ -112,7 +112,7 @@ class CalendarViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf("Deník/2026-12-17.md"), backend.created)
             assertTrue(backend.saved.isEmpty())
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null, created = true), vm.events.first())
         }
 
     @Test
@@ -130,7 +130,7 @@ class CalendarViewModelTest {
             advanceUntilIdle()
             assertEquals(listOf("Týdny/2026-W51.md"), backend.created)
             assertEquals("# Týden\n\n- \n", backend.saved["Týdny/2026-W51.md"])
-            assertEquals(CalendarEvent.OpenNote("Týdny/2026-W51.md", 2), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Týdny/2026-W51.md", 2, created = true), vm.events.first())
         }
 
     @Test
@@ -161,7 +161,7 @@ class CalendarViewModelTest {
             assertNull(vm.uiState.value.pending)
             assertEquals(listOf("Deník/2026-12-17.md"), backend.created)
             assertEquals("Den" to mapOf("nálada" to "dobrá", "počasí" to "déšť"), backend.rendered.single())
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null, created = true), vm.events.first())
         }
 
     @Test
@@ -204,7 +204,7 @@ class CalendarViewModelTest {
             assertNotNull(filled)
             assertEquals(listOf("chyba výrazu"), filled!!.warnings.errors)
             vm.acknowledgeFilled()
-            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null), vm.events.first())
+            assertEquals(CalendarEvent.OpenNote("Deník/2026-12-17.md", null, created = true), vm.events.first())
         }
 
     @Test

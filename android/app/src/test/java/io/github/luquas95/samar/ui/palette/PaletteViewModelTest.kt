@@ -96,7 +96,7 @@ class PaletteViewModelTest {
             val vm = viewModel()
             vm.openDaily()
             advanceUntilIdle()
-            assertEquals(PaletteEvent.OpenNote("denik/2026-12-18.md"), vm.events.first())
+            assertEquals(PaletteEvent.OpenNote("denik/2026-12-18.md", created = true), vm.events.first())
             assertEquals(
                 listOf("daily:2026-12-18", "folder:denik", "create:denik/2026-12-18.md", "render:denni", "save:denik/2026-12-18.md"),
                 backend.calls,
@@ -112,7 +112,7 @@ class PaletteViewModelTest {
             val vm = viewModel()
             vm.openDaily()
             advanceUntilIdle()
-            assertEquals(PaletteEvent.OpenNote("denik/2026-12-18.md", "šablona selhala"), vm.events.first())
+            assertEquals(PaletteEvent.OpenNote("denik/2026-12-18.md", "šablona selhala", created = true), vm.events.first())
         }
 
     @Test

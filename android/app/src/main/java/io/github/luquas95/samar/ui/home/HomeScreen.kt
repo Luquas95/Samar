@@ -136,7 +136,7 @@ fun HomeScreen(
     LaunchedEffect(calendar) {
         calendar.events.collect { event ->
             when (event) {
-                is CalendarEvent.OpenNote -> navigate(Route.Editor(event.path, event.line))
+                is CalendarEvent.OpenNote -> navigate(Route.Editor(event.path, event.line, write = event.created))
             }
         }
     }

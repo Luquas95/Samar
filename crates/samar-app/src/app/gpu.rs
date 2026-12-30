@@ -19,7 +19,9 @@ pub(crate) fn msaa(choice: &str) -> bool {
         "off" => return false,
         _ => {}
     }
-    let gpus = pci_gpus();
+    // Grafiky se za běhu nemění a Nastavení se ptá při každém vykreslení.
+    static GPUS: std::sync::OnceLock<Vec<(u16, u16)>> = std::sync::OnceLock::new();
+    let gpus = GPUS.get_or_init(pci_gpus);
     gpus.is_empty() || !gpus.iter().all(|&(vendor, device)| hasvk(vendor, device))
 }
 

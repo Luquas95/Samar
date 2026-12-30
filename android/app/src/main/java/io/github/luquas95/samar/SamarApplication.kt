@@ -14,17 +14,28 @@ import io.github.luquas95.samar.ui.theme.ThemeStore
  */
 class SamarApplication : Application() {
     /** Otevřený vault (balík Vault ho otevírá, ostatní čtou `vaultManager.current`). */
-    val vaultManager: VaultManager by lazy { VaultManager(this) }
+    val vaultManager: VaultManager by lazy {
+        VaultManager(this) { root, enabled ->
+            schedulingSync { SyncServices.get(this).module.modulesLoaded(root, enabled) }
+        }
+    }
 
     /** Téma a omezení animací (mění balík Nastavení). */
     val themeStore: ThemeStore by lazy { ThemeStore(this) }
 
     override fun onCreate() {
         super.onCreate()
-        // Periodická synchronizace podle uloženého nastavení (WorkManager). Chyba plánování
-        // (Keystore, WorkManager) nesmí shodit start aplikace; obrazovka Synchronizace ji ukáže.
+        // Periodická synchronizace podle uloženého nastavení (WorkManager).
+        schedulingSync { SyncServices.get(this).reschedule() }
+    }
+
+    /**
+     * Chyba plánování (Keystore, WorkManager) nesmí shodit start aplikace ani otevření vaultu;
+     * obrazovka Synchronizace ji ukáže.
+     */
+    private fun schedulingSync(block: () -> Unit) {
         try {
-            SyncServices.get(this).reschedule()
+            block()
         } catch (error: Exception) {
             Log.w(TAG, "Periodickou synchronizaci nejde naplánovat", error)
         }

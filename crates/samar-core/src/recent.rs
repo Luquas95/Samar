@@ -106,8 +106,12 @@ pub struct UiState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
     /// Šířky bočních panelů změněné tažením (volba `panels.remember-width`).
+    /// Starší zápis společný všem vaultům; jen se čte, dokud vault nemá vlastní záznam.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panels: Option<PanelWidths>,
+    /// Totéž pro každý vault zvlášť, podle cesty vaultu.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub vault_panels: std::collections::BTreeMap<String, PanelWidths>,
 }
 
 /// Rozepsaná hodnota vlastnosti: čeká na opravu i přes zavření aplikace.
@@ -180,6 +184,7 @@ impl Default for UiState {
             drafts: std::collections::BTreeMap::new(),
             window: None,
             panels: None,
+            vault_panels: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -202,6 +207,15 @@ pub struct VaultLayout {
 }
 
 impl UiState {
+    /// Zapamatované šířky panelů vaultu `vault`; bez vlastního záznamu starší společné.
+    pub fn panel_widths(&self, vault: &str) -> PanelWidths {
+        self.vault_panels
+            .get(vault)
+            .copied()
+            .or(self.panels)
+            .unwrap_or_default()
+    }
+
     /// Výchozí umístění: `$XDG_STATE_HOME/samar/ui-state.toml`.
     pub fn default_path() -> Option<PathBuf> {
         state_file("ui-state.toml")
@@ -276,8 +290,22 @@ mod tests {
                 error: Some("Není datum.".to_owned()),
             }],
         );
+        let own = PanelWidths {
+            left: Some(320.0),
+            right: None,
+        };
+        let shared = PanelWidths {
+            left: Some(200.0),
+            right: Some(210.0),
+        };
+        state.panels = Some(shared);
+        state
+            .vault_panels
+            .insert("/home/user/Můj vault".to_owned(), own);
         state.save(&file).unwrap();
         let loaded = UiState::load(&file);
+        assert_eq!(loaded.panel_widths("/home/user/Můj vault"), own);
+        assert_eq!(loaded.panel_widths("/jiný"), shared);
         assert_eq!(loaded.drafts, state.drafts);
         assert!((loaded.zoom - 1.3).abs() < 1e-6);
         assert_eq!(loaded.layouts, state.layouts);

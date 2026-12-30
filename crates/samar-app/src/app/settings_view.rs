@@ -198,15 +198,40 @@ fn plain(description: &str) -> String {
         .collect()
 }
 
-/// První věta popisu a zbytek.
+/// Zkratky, jejichž tečka větu nekončí.
+const ABBREVIATIONS: [&str; 14] = [
+    "např", "tj", "tzv", "tzn", "atd", "atp", "apod", "aj", "mj", "resp", "popř", "příp", "č",
+    "str",
+];
+
+/// Končí `text` (bez tečky) zkratkou?
+fn ends_with_abbreviation(text: &str) -> bool {
+    let word = text
+        .rsplit(|c: char| !c.is_alphabetic())
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    ABBREVIATIONS.contains(&word.as_str())
+}
+
+/// Je na konci `text` otevřená závorka nebo uvozovka?
+fn is_enclosed(text: &str) -> bool {
+    let count = |c: char| text.matches(c).count();
+    count('(') > count(')') || count('„') > count('“') || count('"') % 2 == 1
+}
+
+/// První věta popisu a zbytek. Tečka zkratky, v závorce ani v uvozovkách větu nekončí.
 fn first_sentence(description: &str) -> (&str, &str) {
     description
         .match_indices(". ")
         .find(|(index, _)| {
+            let before = &description[..*index];
             description[index + 2..]
                 .chars()
                 .next()
                 .is_some_and(char::is_uppercase)
+                && !ends_with_abbreviation(before)
+                && !is_enclosed(before)
         })
         .map_or((description, ""), |(index, _)| {
             (&description[..=index], &description[index + 2..])
@@ -1138,6 +1163,9 @@ impl Samar {
         let idle = self.option_idle(key, scope);
         if let Some(reason) = idle {
             info = info.push(self.small(reason.to_owned(), c.fg));
+        }
+        if idle.is_none() && self.waits_for_restart(key, &state.value) {
+            info = info.push(self.small("Projeví se po restartu.".to_owned(), c.warning));
         }
         let control = if idle.is_some() {
             Inert::new(control, true).into()
@@ -2285,6 +2313,31 @@ mod tests {
         }
         assert_eq!(first_sentence("Jedna. Druhá."), ("Jedna.", "Druhá."));
         assert_eq!(first_sentence("Např. takhle."), ("Např. takhle.", ""));
+        assert_eq!(
+            first_sentence("Vzor, např. Deník. Druhá."),
+            ("Vzor, např. Deník.", "Druhá.")
+        );
+        assert_eq!(
+            first_sentence("Klíč (první. Druhý) a „A. B“ dál. Konec."),
+            ("Klíč (první. Druhý) a „A. B“ dál.", "Konec.")
+        );
+    }
+
+    #[test]
+    fn no_shown_description_ends_with_an_abbreviation_or_inside_brackets() {
+        let schema = samar_settings::full_schema();
+        let touch = schema
+            .iter()
+            .filter_map(|setting| samar_settings::touch_description(setting.key));
+        let modules = samar_core::BUILTIN_MODULES.iter().map(|m| m.description);
+        let all = schema.iter().map(|setting| setting.description);
+        for description in all.chain(touch).chain(modules) {
+            let text = plain(description);
+            let (first, _) = first_sentence(&text);
+            let body = first.trim_end_matches('.');
+            assert!(!ends_with_abbreviation(body), "{first}");
+            assert!(!is_enclosed(first), "{first}");
+        }
     }
 
     #[test]

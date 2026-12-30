@@ -328,7 +328,9 @@ read = true
 sha256 = "…"        # otisk souboru; bez shody se oprávnění nepoužijí
 ```
 
-Bez oprávnění rozšíření běží, ale k poznámkám nesmí.
+Bez oprávnění rozšíření běží, ale k poznámkám nesmí. Když se soubor od schválení změní, oprávnění
+přestanou platit: blok to napíše a položka v Nastavení ukáže „otisk nesouhlasí“. Tlačítko „Schválit
+novou verzi“ u ní (i při úpravě nastavení vaultu) zapíše nový otisk do společného nastavení.
 
 ## Pohledy
 
@@ -547,8 +549,9 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   `~/.config/samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Okno a panely:** v Obecném je velikost okna po startu a zda si ji (i polohu) Samar pamatuje;
   na Waylandu polohu určuje systém. Ve Vzhledu je šířka levého a pravého panelu („automaticky“ = 0, první „+“ nastaví nejmenší šířku), zda se pamatuje
-  jejich ruční změna, a záložka pravého panelu po otevření vaultu.
-- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu; proměnná prostředí `SAMAR_MSAA=0|1`
+  jejich ruční změna (každý vault má své šířky; návrat na „automaticky“ zapamatovanou zapomene), a záložka pravého panelu po otevření vaultu.
+- **Vyhlazování hran** (Vzhled → Vykreslování) platí po restartu, stejně jako šířka a výška okna; dokud
+  aplikace běží s jinou hodnotou, stojí u volby „Projeví se po restartu.“ Proměnná prostředí `SAMAR_MSAA=0|1`
   má přednost.
 - **První den týdne** (Obecné → Kalendář): pondělí, neděle nebo sobota ve všech kalendářích a v souhrnu
   času. Čísla týdnů a týdenní poznámky zůstávají podle ISO.
@@ -645,4 +648,7 @@ otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu. Mazá
 jako na počítači (Nastavení → Soubory a odkazy, volba Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
 nebo s volbou „Smazat přímo“ (jde zapnout jen pro všechny vaulty) natrvalo; aplikace na to před
 smazáním upozorní a „Vrátit“ nenabídne. Obrazovka Synchronizace má přepínač „Přenášet i nastavení
-vaultu“ (`sync.settings`, výchozí zapnuto).
+vaultu“ (`sync.settings`, výchozí zapnuto). Když „Synchronizovat teď“ nemá vše potřebné, napíše důvod u
+tlačítka a přejde na pole, které je potřeba opravit. Modul na jeho stránce zapíná a vypíná jen
+přepínač; vypnutí Synchronizace s nastaveným připojením je potřeba potvrdit. Nově založená denní
+poznámka má hned klávesnici, i když ji vyplnila šablona.

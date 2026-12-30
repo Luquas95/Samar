@@ -20,7 +20,12 @@ sealed interface Route {
     // Balík B (ui/editor)
 
     /** Editor poznámky; [line] = řádek, na který skočit (z hledání, zpětných odkazů, úkolů). */
-    @Serializable data class Editor(val path: String, val line: Int? = null) : Route
+    @Serializable data class Editor(
+        val path: String,
+        val line: Int? = null,
+        /** Poznámka se právě založila k psaní: pole editoru dostane klávesnici, i když má text ze šablony. */
+        val write: Boolean = false,
+    ) : Route
 
     // Balík C (ui/search)
 

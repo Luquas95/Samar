@@ -448,11 +448,24 @@ impl Workspace {
                     read: flag(&table, "read"),
                     write: flag(&table, "write"),
                     network: flag(&table, "network"),
+                    unapproved: None,
                 };
             } else {
-                warnings.push(format!(
-                    "Rozšíření {name}: oprávnění platí jen pro schválený soubor, doplň do globálního [extensions.{name}] sha256 = \"{sha256}\"."
-                ));
+                let changed = pinned.is_some_and(|hash| !hash.trim().is_empty());
+                permissions.unapproved = Some(samar_script::Unapproved {
+                    read: flag(&table, "read"),
+                    write: flag(&table, "write"),
+                    changed,
+                });
+                warnings.push(if changed {
+                    format!(
+                        "Rozšíření {name}: soubor se od schválení změnil, oprávnění neplatí. Schval ho znovu v Nastavení → Rozšíření."
+                    )
+                } else {
+                    format!(
+                        "Rozšíření {name}: oprávnění platí jen pro schválený soubor. Schval ho v Nastavení → Rozšíření, nebo doplň do globálního [extensions.{name}] sha256 = \"{sha256}\"."
+                    )
+                });
             }
         }
         (enabled, permissions, warnings)

@@ -799,6 +799,8 @@ pub(crate) struct Samar {
     week_start: samar_core::date::WeekStart,
     /// Velikost okna a šířky bočních panelů.
     frame: prefs::Frame,
+    /// Hodnoty voleb platných až po restartu, se kterými aplikace běží.
+    running: prefs::Running,
     /// Plocha Domů (ADR 0058).
     home: home::Home,
     /// Otevřený dialog úpravy vlastností (MetaEdit).
@@ -836,6 +838,7 @@ impl Samar {
         let (mut app, _) = Self::with_theme_path(theme_path, "");
         app.theme_override = theme_env.is_some();
         app.global_config = samar_core::settings::global_config_path();
+        app.running = prefs::Running::load(app.global_config.as_deref());
         app.apply_look_settings();
 
         app.recent_path = RecentVaults::default_path();
@@ -960,6 +963,7 @@ impl Samar {
             calendar: daily::Calendar::default(),
             week_start: samar_core::date::WeekStart::default(),
             frame: prefs::Frame::default(),
+            running: prefs::Running::default(),
             home: home::Home::default(),
             meta_edit: None,
             importer: None,

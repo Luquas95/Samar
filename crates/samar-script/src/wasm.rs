@@ -31,6 +31,17 @@ pub struct Permissions {
     pub read: bool,
     pub write: bool,
     pub network: bool,
+    /// Oprávnění, která nastavení dává, ale neplatí, protože soubor není schválený.
+    pub unapproved: Option<Unapproved>,
+}
+
+/// Oprávnění čekající na schválení souboru; uživatel se dozví skutečnou příčinu odmítnutí.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unapproved {
+    pub read: bool,
+    pub write: bool,
+    /// Soubor už schválený byl a od té doby se změnil.
+    pub changed: bool,
 }
 
 /// Poznámka pro rozšíření.
@@ -73,6 +84,18 @@ impl WasiView for State {
 
 impl State {
     fn denied(&self, what: &str) -> String {
+        let waiting = self.permissions.unapproved.filter(|waiting| match what {
+            "read" => waiting.read,
+            _ => waiting.write,
+        });
+        if let Some(waiting) = waiting {
+            return if waiting.changed {
+                "Soubor rozšíření se od schválení změnil. Schval ho znovu v Nastavení → Rozšíření."
+            } else {
+                "Soubor rozšíření ještě není schválený. Schval ho v Nastavení → Rozšíření."
+            }
+            .to_owned();
+        }
         format!(
             "rozšíření {} nemá oprávnění {what} ([extensions.{}] {what} = true)",
             self.name, self.name
@@ -390,6 +413,26 @@ mod tests {
             .render("slova", "", "a.md", Arc::new(TestVault::default()))
             .unwrap_err();
         assert!(error.contains("nemá oprávnění read"), "{error}");
+        // Povolené, ale soubor není ten schválený: hlásí se skutečná příčina.
+        for (read, changed, expected) in [
+            (true, true, "se od schválení změnil"),
+            (true, false, "ještě není schválený"),
+            (false, true, "nemá oprávnění read"),
+        ] {
+            let permissions = Permissions {
+                unapproved: Some(Unapproved {
+                    read,
+                    changed,
+                    ..Unapproved::default()
+                }),
+                ..Permissions::default()
+            };
+            extensions.load("slova", &example(), permissions).unwrap();
+            let error = extensions
+                .render("slova", "", "a.md", Arc::new(TestVault::default()))
+                .unwrap_err();
+            assert!(error.contains(expected), "{error}");
+        }
         assert!(
             extensions
                 .load("x", Path::new("/neni.wasm"), Permissions::default())

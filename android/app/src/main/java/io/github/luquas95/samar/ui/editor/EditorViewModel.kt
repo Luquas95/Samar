@@ -160,7 +160,17 @@ class EditorViewModel(
     private val handle: SavedStateHandle,
     /** Naposledy otevřená poznámka vaultu a pozice v ní (přežije konec procesu); `null` = nepamatovat. */
     private val lastNotes: LastNoteStore? = null,
+    startWriting: Boolean = false,
 ) : ViewModel() {
+    /** Má pole po načtení dostat klávesnici, i když poznámka není prázdná? Platí jednou. */
+    var startWriting = startWriting && handle.get<Boolean>(KEY_WRITING) != true
+        private set
+
+    fun writingStarted() {
+        startWriting = false
+        handle[KEY_WRITING] = true
+    }
+
     /** Text poznámky (sdílený s polem editoru). */
     val source = PlatformTextSource()
 
@@ -306,7 +316,8 @@ class EditorViewModel(
                 restoredSelection?.let { TextRange(it.start.coerceIn(0, text.length), it.end.coerceIn(0, text.length)) }
                     ?: line?.let { TextRange(lineStartOfIndex(text, it)) }
                     ?: last?.let { TextRange(it.selectionStart, it.selectionEnd) }
-                    ?: TextRange(0)
+                    // Právě založená poznámka se šablonou: psát se začne za jejím textem.
+                    ?: TextRange(if (startWriting) text.length else 0)
             source.load(text, selection)
             loaded = true
             pendingLine = null
@@ -1352,6 +1363,7 @@ class EditorViewModel(
         const val KEY_SELECTION_END = "editor_selection_end"
         const val KEY_ANCHOR = "editor_anchor"
         const val KEY_READING = "editor_reading"
+        const val KEY_WRITING = "editor_writing"
         const val MODE_PROPERTY = "samar-mode"
         const val LAST_NOTE_DELAY_MS = 500L
 
