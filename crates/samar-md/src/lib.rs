@@ -67,7 +67,7 @@ pub use table::{
 pub use task::{
     MonthDay, NewInstance, Priority, Recurrence, StatusKind, Task, TaskFields, TaskStatus,
     TaskStatuses, ToggleOptions, Unit, dependencies, edit_task_line, move_task_to_heading,
-    priority_emoji, retag_task_line, set_task_status, task_status_at, toggle_task,
+    plain_task_text, priority_emoji, retag_task_line, set_task_status, task_status_at, toggle_task,
 };
 pub use toc::{TocItem, TocOptions, toc_items};
 pub use wrap::{Wrap, toggle_wrap};

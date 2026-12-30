@@ -227,6 +227,33 @@ pub fn edit_task_line(line: &str, change: impl FnOnce(&mut TaskFields) -> bool) 
     change(&mut fields).then(|| fields.render(&prefix))
 }
 
+/// Text z cizího zdroje (kalendářová služba) upravený tak, aby se dal vložit do řádku úkolu
+/// jako popis nebo hodnota pole: jeden řádek bez řídicích znaků, bez značek metadat úkolu
+/// (`📅`, `✅`, priority…) a bez ID bloku `^abc` na konci. Bez toho by zalomení řádku ve službě
+/// vložilo do poznámky další řádky a značka v názvu by úkolu změnila pole.
+pub fn plain_task_text(text: &str) -> String {
+    let mut clean: String = text
+        .chars()
+        .filter(|c| *c != '\u{fe0f}')
+        .map(|c| match c {
+            '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    for marker in MARKERS {
+        clean = clean.replace(marker, " ");
+    }
+    let mut words: Vec<&str> = clean.split_whitespace().collect();
+    while let Some(last) = words.last()
+        && let Some(id) = last.strip_prefix('^')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        words.pop();
+    }
+    words.join(" ")
+}
+
 /// Vymění tag úkolu: odebere `#from` (je-li) a přidá `#to` (je-li) na konec popisu. Tag se
 /// porovnává bez ohledu na velikost písmen. Vrací nový řádek, nebo `None`, není-li to úkol.
 pub fn retag_task_line(line: &str, from: Option<&str>, to: Option<&str>) -> Option<String> {

@@ -1,7 +1,7 @@
 //! Pole úkolu, která se synchronizují, a jejich převod mezi řádkem v poznámce
 //! ([`samar_md::TaskFields`]) a položkou `VTODO` ([`Todo`]).
 
-use samar_md::{Priority, Recurrence, StatusKind, TaskFields, TaskStatuses};
+use samar_md::{Priority, Recurrence, StatusKind, TaskFields, TaskStatuses, plain_task_text};
 use serde::{Deserialize, Serialize};
 
 use super::ical::{Todo, compact, date_of};
@@ -95,21 +95,24 @@ impl Item {
         };
         let date = |value: &Option<String>| value.clone().filter(|d| compact(d).is_some());
         Self {
-            summary: fields.description.trim().to_owned(),
+            summary: plain_task_text(&fields.description),
             state,
             due: date(&fields.due),
             start: date(&fields.start),
             scheduled: date(&fields.scheduled),
             done: date(&fields.done).filter(|_| state == State::Done),
             priority: fields.priority.map(rank),
-            recurrence: fields.recurrence.clone(),
+            recurrence: fields.recurrence.as_deref().and_then(one_line),
         }
     }
 
     /// Zapíše pole na řádek úkolu. Znak stavu se mění jen při změně druhu, aby vlastní stavy
     /// zůstaly; opakování, které Samar neumí, se na řádek nezapisuje.
     pub fn apply_to_fields(&self, fields: &mut TaskFields, statuses: &TaskStatuses) {
-        fields.description.clone_from(&self.summary);
+        // Text prošel službou nebo stavovým souborem: do poznámky smí jen jako jeden řádek
+        // bez značek úkolu, a data jen ve tvaru data.
+        let date = |value: &Option<String>| value.clone().filter(|d| compact(d).is_some());
+        fields.description = plain_task_text(&self.summary);
         if Self::from_fields(fields, statuses).state != self.state {
             fields.status = match self.state {
                 State::Open => ' ',
@@ -118,21 +121,21 @@ impl Item {
                 State::Cancelled => '-',
             };
         }
-        fields.due.clone_from(&self.due);
-        fields.start.clone_from(&self.start);
-        fields.scheduled.clone_from(&self.scheduled);
+        fields.due = date(&self.due);
+        fields.start = date(&self.start);
+        fields.scheduled = date(&self.scheduled);
         match self.state {
             State::Done => {
-                if self.done.is_some() {
-                    fields.done.clone_from(&self.done);
+                if let Some(done) = date(&self.done) {
+                    fields.done = Some(done);
                 }
             }
             _ => fields.done = None,
         }
         fields.priority = self.priority.and_then(priority);
-        match &self.recurrence {
+        match self.recurrence.as_deref() {
             Some(rule) if rule.starts_with(FOREIGN_RULE) => {}
-            other => fields.recurrence.clone_from(other),
+            other => fields.recurrence = other.and_then(one_line),
         }
     }
 
@@ -157,7 +160,7 @@ impl Item {
             scheduled = dtstart;
         }
         let recurrence = match todo.text("X-SAMAR-RECURRENCE") {
-            Some(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+            Some(text) if one_line(&text).is_some() => one_line(&text),
             _ => todo.get("RRULE").map(|rule| {
                 Recurrence::from_rrule(&rule.value).map_or_else(
                     || format!("{FOREIGN_RULE}{}", rule.value.trim()),
@@ -166,7 +169,7 @@ impl Item {
             }),
         };
         Self {
-            summary: todo.text("SUMMARY").unwrap_or_default().trim().to_owned(),
+            summary: plain_task_text(&todo.text("SUMMARY").unwrap_or_default()),
             state,
             due: date("DUE"),
             start,
@@ -280,6 +283,11 @@ impl Item {
             }
         }
     }
+}
+
+/// Hodnota pole na jednom řádku bez značek úkolu; `None`, když z ní nic nezbude.
+fn one_line(text: &str) -> Option<String> {
+    Some(plain_task_text(text)).filter(|t| !t.is_empty())
 }
 
 /// Nastaví datum. Má-li vlastnost čas (`DATE-TIME`), přepíše se jen den a čas i pásmo zůstanou.
@@ -466,6 +474,44 @@ mod tests {
         changed.summary = "B".to_owned();
         changed.apply_to_todo(&mut todo, STAMP);
         assert!(todo.render().contains("RRULE:FREQ=DAILY;COUNT=5\r\n"));
+    }
+
+    #[test]
+    fn text_from_the_service_cannot_add_lines_or_task_fields_to_a_note() {
+        let todo = Todo::parse(
+            "BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:u1\n\
+             SUMMARY:N\u{e1}zev\\n- [ ] Podvr\u{17e}en\u{fd} \u{2028}\u{159}\u{e1}dek 📅 2099-01-01 ✅ 2000-01-01 ⏫ ^blok\n\
+             X-SAMAR-RECURRENCE:every day\\n# Nadpis 🆔 x\n\
+             DUE;VALUE=DATE:20270105\nEND:VTODO\nEND:VCALENDAR\n",
+        )
+        .unwrap();
+        let read = Item::from_todo(&todo);
+        assert_eq!(
+            read.summary,
+            "N\u{e1}zev - [ ] Podvr\u{17e}en\u{fd} \u{159}\u{e1}dek 2099-01-01 2000-01-01"
+        );
+        assert_eq!(read.recurrence.as_deref(), Some("every day # Nadpis x"));
+        let mut task = fields("- [ ] P\u{16f}vodn\u{ed} 📅 2027-01-01");
+        read.apply_to_fields(&mut task, &TaskStatuses::default());
+        let line = task.render("- [");
+        assert!(!line.contains('\n'));
+        let (_, back) = TaskFields::from_line(&line).unwrap();
+        assert_eq!(back.due.as_deref(), Some("2027-01-05"));
+        assert_eq!(back.done, None);
+        assert_eq!(back.priority, None);
+        assert_eq!(back.block_id, None);
+    }
+
+    #[test]
+    fn a_stored_item_with_a_broken_date_or_text_is_cleaned_before_writing() {
+        let stored = Item {
+            summary: "A\nB".to_owned(),
+            due: Some("2027-01-05\n- [ ] C".to_owned()),
+            ..Item::default()
+        };
+        let mut task = fields("- [ ] P\u{16f}vodn\u{ed} 📅 2027-01-01");
+        stored.apply_to_fields(&mut task, &TaskStatuses::default());
+        assert_eq!(task.render("- ["), "- [ ] A B");
     }
 
     #[test]
