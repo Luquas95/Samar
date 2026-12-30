@@ -126,6 +126,7 @@ pub(crate) enum Command {
     GraphView,
     AgentView,
     SyncNow,
+    CalDavNow,
     AiRewrite,
     JiraRefresh,
     MediaImport,
@@ -141,7 +142,7 @@ pub(crate) enum Command {
 }
 
 impl Command {
-    pub(crate) const ALL: [Self; 62] = [
+    pub(crate) const ALL: [Self; 63] = [
         Self::QuickSwitcher,
         Self::Search,
         Self::Home,
@@ -192,6 +193,7 @@ impl Command {
         Self::GraphView,
         Self::AgentView,
         Self::SyncNow,
+        Self::CalDavNow,
         Self::AiRewrite,
         Self::JiraRefresh,
         Self::MediaImport,
@@ -258,6 +260,7 @@ impl Command {
             Self::GraphView => "Graf: odkazy, lokální graf a radar",
             Self::AgentView => "AI agent: panel",
             Self::SyncNow => "Synchronizovat vault (WebDAV) teď",
+            Self::CalDavNow => "Synchronizovat úkoly s kalendářem teď",
             Self::AiRewrite => "AI: upravit výběr agentem…",
             Self::JiraRefresh => "Jira: obnovit bloky",
             Self::MediaImport => "Import médií: film, seriál, hudba, hra…",
@@ -323,6 +326,7 @@ impl Command {
             Self::GraphView => "graph-view",
             Self::AgentView => "agent-view",
             Self::SyncNow => "sync-now",
+            Self::CalDavNow => "caldav-now",
             Self::AiRewrite => "ai-rewrite",
             Self::JiraRefresh => "jira-refresh",
             Self::MediaImport => "media-import",
@@ -393,6 +397,7 @@ impl Command {
             Self::GraphView => Message::OpenGraphView,
             Self::AgentView => Message::OpenAgentView,
             Self::SyncNow => Message::SyncNow,
+            Self::CalDavNow => Message::CalDavNow,
             Self::AiRewrite => Message::AgentRewrite,
             Self::JiraRefresh => Message::JiraRefresh,
             Self::MediaImport => Message::OpenMediaView,

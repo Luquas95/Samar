@@ -435,6 +435,7 @@ pub mod ids {
     pub const STATBLOCK: &str = "statblock";
     pub const MAP: &str = "map";
     pub const SYNC: &str = "sync";
+    pub const CALDAV: &str = "caldav";
     pub const AGENT: &str = "agent";
     pub const JIRA: &str = "jira";
     pub const MEDIA_IMPORT: &str = "media-import";
@@ -493,7 +494,7 @@ const fn builtin(
 /// Všechny vestavěné moduly v pořadí, v jakém je ukazuje Nastavení: id, název, popis
 /// a závislosti. Desktop k manifestům přidává registraci (příkazy, panely, bloky, Cargo feature
 /// pro vynechání při kompilaci), Android je jen zapíná a vypíná (`samar-ffi`).
-pub const BUILTIN: [Manifest; 48] = [
+pub const BUILTIN: [Manifest; 49] = [
     builtin(
         ids::WORD_COUNT,
         ModuleGroup::Panels,
@@ -584,6 +585,13 @@ pub const BUILTIN: [Manifest; 48] = [
         "Synchronizace",
         "Synchronizace vaultu přes WebDAV: podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Připojení k serveru se ukládá mimo vault.",
         &[],
+    ),
+    builtin(
+        ids::CALDAV,
+        ModuleGroup::Connections,
+        "Úkoly v kalendáři (CalDAV)",
+        "Úkoly s termínem se posílají do kalendářové služby přes CalDAV a změny z ní se vracejí do poznámek.",
+        &[ids::TASKS],
     ),
     builtin(
         ids::AGENT,

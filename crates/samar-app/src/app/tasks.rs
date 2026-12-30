@@ -80,7 +80,7 @@ pub(super) struct Tasks {
 }
 
 /// Volby úkolů z konfigurace vaultu a varování k chybným stavům.
-fn settings_of(workspace: &Workspace) -> (TaskSettings, Vec<String>) {
+pub(super) fn settings_of(workspace: &Workspace) -> (TaskSettings, Vec<String>) {
     let (options, mut warnings) = workspace.task_options();
     // Stejně jako na Androidu (`samar-ffi`).
     let statuses = samar_query::tasks::vault_statuses(&options, &mut warnings);

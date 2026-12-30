@@ -368,6 +368,17 @@ impl Samar {
             self.sync_confirm(first, deletes);
             return Task::none();
         }
+        if let Prompt::ConfirmTasks { first, deletes, .. } = prompt {
+            if self.settings.is_none() {
+                self.editor.request_focus();
+            }
+            self.caldav_confirm(first, deletes);
+            return Task::none();
+        }
+        if let Prompt::ConfirmDisconnectCalendar { path } = &prompt {
+            self.confirm_calendar_disconnect(path);
+            return Task::none();
+        }
         if let Prompt::Extract { folder } = &prompt {
             match self.extract_selection(folder, &name) {
                 Ok(()) => {
@@ -447,6 +458,8 @@ impl Samar {
             Prompt::Style { .. }
             | Prompt::Extract { .. }
             | Prompt::ConfirmSync { .. }
+            | Prompt::ConfirmTasks { .. }
+            | Prompt::ConfirmDisconnectCalendar { .. }
             | Prompt::Rename { .. }
             | Prompt::ConfirmBulk { .. }
             | Prompt::ConfirmModuleOff { .. }

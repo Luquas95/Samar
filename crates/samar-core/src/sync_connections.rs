@@ -91,12 +91,48 @@ impl std::fmt::Debug for SyncConnection {
     }
 }
 
-/// Všechna připojení ze `sync.toml`, nejvýš jedno pro vault.
+/// Připojení vaultu ke kalendáři s úkoly (CalDAV): tabulka `[[caldav]]` ve stejném souboru.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct CalDavConnection {
+    /// Kořen vaultu (skutečná cesta bez symbolických odkazů, když jde zjistit).
+    pub vault: PathBuf,
+    /// Adresa kolekce s úkoly.
+    pub url: String,
+    pub user: String,
+    pub allow_http: bool,
+    /// Automatická synchronizace po minutách; 0 = jen ručně.
+    pub interval: u32,
+    /// Heslo, jen když není k dispozici systémová klíčenka.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Pod kterým ze dvou klíčů vaultu je v klíčence platné heslo (0 nebo 1). Nové heslo se píše
+    /// pod ten druhý a platit začne až zápisem tohoto souboru, takže ho nezdařená úprava ani pád
+    /// aplikace nespojí se starým záznamem.
+    #[serde(skip_serializing_if = "is_first")]
+    pub password_slot: u8,
+}
+
+/// Heslo se nevypisuje ani v ladicím výstupu.
+impl std::fmt::Debug for CalDavConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CalDavConnection")
+            .field("vault", &self.vault)
+            .field("url", &self.url)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Všechna připojení ze `sync.toml`, nejvýš jedno pro vault od každého druhu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncConnections {
     #[serde(rename = "connection")]
     connections: Vec<SyncConnection>,
+    /// Kalendáře s úkoly; soubor bez nich tabulku nemá.
+    #[serde(rename = "caldav", skip_serializing_if = "Vec::is_empty")]
+    calendars: Vec<CalDavConnection>,
 }
 
 /// Skutečná cesta vaultu; když složka neexistuje, cesta beze změny.
@@ -224,6 +260,40 @@ impl SyncConnections {
         self.position(vault).map(|i| self.connections.remove(i))
     }
 
+    fn calendar_position(&self, vault: &Path) -> Option<usize> {
+        let real = real_vault_path(vault);
+        self.calendars
+            .iter()
+            .position(|c| c.vault == vault || c.vault == real || real_vault_path(&c.vault) == real)
+    }
+
+    /// Kalendář s úkoly připojený k vaultu.
+    pub fn caldav(&self, vault: &Path) -> Option<&CalDavConnection> {
+        self.calendar_position(vault).map(|i| &self.calendars[i])
+    }
+
+    /// Přidá kalendář vaultu, nebo nahradí dosavadní.
+    pub fn set_caldav(&mut self, mut connection: CalDavConnection) {
+        connection.vault = real_vault_path(&connection.vault);
+        match self.calendar_position(&connection.vault) {
+            Some(i) => self.calendars[i] = connection,
+            None => self.calendars.push(connection),
+        }
+    }
+
+    /// Upraví kalendář vaultu, je-li.
+    pub fn edit_caldav(&mut self, vault: &Path, change: impl FnOnce(&mut CalDavConnection)) {
+        if let Some(i) = self.calendar_position(vault) {
+            change(&mut self.calendars[i]);
+        }
+    }
+
+    /// Odebere kalendář vaultu.
+    pub fn remove_caldav(&mut self, vault: &Path) -> Option<CalDavConnection> {
+        self.calendar_position(vault)
+            .map(|i| self.calendars.remove(i))
+    }
+
     /// Jiný připojený vault než `vault`, který už adresu používá.
     pub fn used_by(&self, url: &str, vault: &Path) -> Option<&Path> {
         let own = self.position(vault);
@@ -319,6 +389,71 @@ mod tests {
         all.edit(Path::new("/mnt/projekty"), |c| c.password_slot = 1);
         all.save(&file).unwrap();
         assert_eq!(SyncConnections::load(&file).unwrap(), all);
+    }
+
+    fn calendar(vault: &Path, url: &str) -> CalDavConnection {
+        CalDavConnection {
+            vault: vault.to_owned(),
+            url: url.to_owned(),
+            user: "user".to_owned(),
+            ..CalDavConnection::default()
+        }
+    }
+
+    #[test]
+    fn calendars_and_webdav_connections_share_the_file_without_losing_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sync.toml");
+        let (a, b) = (Path::new("/mnt/projekty"), Path::new("/mnt/denik"));
+        // Soubor bez kalendářů tabulku `[[caldav]]` nemá.
+        SyncConnections::update(&file, |all| {
+            all.set(connection(a, "https://server.example/dav/a"));
+        })
+        .unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("caldav"));
+        let mut one = calendar(a, "https://server.example/cal/ukoly/");
+        one.interval = 30;
+        SyncConnections::update(&file, |all| {
+            all.set_caldav(one.clone());
+            all.set_caldav(calendar(b, "https://server.example/cal/jine/"));
+        })
+        .unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("[[connection]]") && text.contains("[[caldav]]"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("password"),
+            "prázdné heslo se nepíše: {text}"
+        );
+        // Zápis připojení WebDAV kalendáře nechá a naopak.
+        SyncConnections::update(&file, |all| all.edit(a, |c| c.interval = 5)).unwrap();
+        SyncConnections::update(&file, |all| {
+            all.set(connection(b, "https://server.example/dav/b"));
+        })
+        .unwrap();
+        let all = SyncConnections::load(&file).unwrap();
+        assert_eq!(all.caldav(a), Some(&one));
+        assert_eq!(
+            all.caldav(b).unwrap().url,
+            "https://server.example/cal/jine/"
+        );
+        SyncConnections::update(&file, |all| {
+            all.edit_caldav(a, |c| c.password = Some("heslo".to_owned()));
+            assert!(all.remove_caldav(b).is_some());
+        })
+        .unwrap();
+        let mut all = SyncConnections::load(&file).unwrap();
+        assert_eq!(all.caldav(a).unwrap().password.as_deref(), Some("heslo"));
+        assert!(all.caldav(b).is_none() && all.remove_caldav(b).is_none());
+        assert_eq!(all.get(a).unwrap().interval, 5);
+        assert_eq!(all.get(b).unwrap().url, "https://server.example/dav/b");
+        assert!(!format!("{:?}", all.caldav(a).unwrap()).contains("heslo"));
+        // Odebrání WebDAV kalendář nechá.
+        SyncConnections::update(&file, |all| all.remove(a)).unwrap();
+        let all = SyncConnections::load(&file).unwrap();
+        assert!(all.get(a).is_none() && all.caldav(a).is_some());
     }
 
     #[test]

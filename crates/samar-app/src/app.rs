@@ -28,6 +28,7 @@ mod attachments;
 mod bars;
 mod board;
 mod bulk;
+mod caldav;
 mod closing;
 mod completion;
 mod conflict;
@@ -359,6 +360,8 @@ pub(crate) enum Message {
     OpenAgentView,
     /// Synchronizovat vault přes WebDAV teď.
     SyncNow,
+    /// Synchronizovat úkoly s kalendářem (CalDAV) teď.
+    CalDavNow,
     /// „Vrátit poslední hromadnou operaci“.
     UndoBulk,
     /// Zahodit index a sestavit ho znovu (paleta).
@@ -517,6 +520,12 @@ pub(crate) enum Prompt {
         lines: Vec<String>,
         deletes: Vec<String>,
     },
+    /// Plán první synchronizace úkolů s kalendářem, nebo mazání úkolů, které čeká na potvrzení.
+    ConfirmTasks {
+        first: bool,
+        lines: Vec<String>,
+        deletes: Vec<String>,
+    },
     /// Náhled hromadné operace s potvrzením (ADR 0048).
     ConfirmBulk {
         title: String,
@@ -538,6 +547,10 @@ pub(crate) enum Prompt {
     },
     /// Odpojení vaultu od WebDAV (Nastavení → Vaulty).
     ConfirmDisconnect {
+        path: PathBuf,
+    },
+    /// Odpojení kalendáře pro úkoly od vaultu (Nastavení → Vaulty).
+    ConfirmDisconnectCalendar {
         path: PathBuf,
     },
     /// Klíčenka není dostupná: smí se heslo připojení vaultu uložit čitelně do `sync.toml`?
@@ -603,13 +616,15 @@ impl Prompt {
             | Self::UnsavedSettings { .. }
             | Self::Rescue { .. } => confirm_if(true),
             Self::ConfirmTrash { .. } => confirm_if(!direct),
-            Self::ConfirmSync { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
+            Self::ConfirmSync { first, deletes, .. }
+            | Self::ConfirmTasks { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
             Self::PlainPassword { locked: true, .. } | Self::PlainOption { locked: true, .. } => {
                 Some(PromptEnter::Retry)
             }
             Self::PlainPassword { .. }
             | Self::PlainOption { .. }
             | Self::ConfirmDisconnect { .. }
+            | Self::ConfirmDisconnectCalendar { .. }
             | Self::ConfirmDeleteOption { .. }
             | Self::ConfirmResetList { .. }
             | Self::ApproveExtension(_)
@@ -710,6 +725,7 @@ pub(crate) struct Samar {
     deleted: deleted::DeletedState,
     pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
+    caldav: caldav::CalDavState,
     /// Práce s klíčenkou, která běží na pozadí.
     keyring: keyring::Keyring,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
@@ -929,6 +945,7 @@ impl Samar {
             deleted: deleted::DeletedState::default(),
             mobile: mobile::Mobile::default(),
             sync: sync::SyncState::default(),
+            caldav: caldav::CalDavState::default(),
             keyring: keyring::Keyring::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
@@ -1125,7 +1142,8 @@ impl Samar {
         if self.agent_running() {
             subscriptions.push(Subscription::run_with(integrations::POLL, ticks));
         }
-        // Synchronizace: převzetí výsledku běhu a spouštění podle intervalu i v nečinnosti.
+        // Synchronizace souborů i úkolů: převzetí výsledku běhu a spouštění podle intervalu
+        // i v nečinnosti.
         if let Some(interval) = self.sync_tick() {
             subscriptions.push(Subscription::run_with(interval, ticks));
         }
@@ -1563,6 +1581,8 @@ impl Samar {
                 if let Some(prompt) = self.prompt.take() {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
                         self.sync_decline(deletes);
+                    } else if let Prompt::ConfirmTasks { deletes, .. } = prompt {
+                        self.caldav_decline(deletes);
                     } else if let Prompt::PlainPassword { path, .. } = &prompt {
                         self.decline_plain_password(path);
                     } else if let Prompt::PlainOption { key, .. } = prompt {
@@ -1655,6 +1675,7 @@ impl Samar {
             }
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
+            Message::CalDavNow => self.caldav_start(true),
             Message::UndoBulk => self.undo_bulk(),
             Message::RebuildIndex => {
                 if let Some(indexer) = &self.indexer {

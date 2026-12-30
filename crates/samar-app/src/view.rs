@@ -576,6 +576,35 @@ impl Samar {
                 let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
                 body = body.push(self.confirm_buttons(confirm, !deletes.is_empty()));
             }
+            Prompt::ConfirmTasks {
+                first,
+                lines,
+                deletes,
+            } => {
+                let title = if *first {
+                    "Plán první synchronizace úkolů s tímto kalendářem"
+                } else {
+                    "Potvrdit mazání úkolů při synchronizaci"
+                };
+                body = body.push(self.label(title, colors.fg));
+                for line in lines {
+                    let color = if *first { colors.muted } else { colors.warning };
+                    body = body.push(self.label(line.clone(), color));
+                }
+                let confirm = if deletes.is_empty() {
+                    (
+                        "Synchronizovat úkoly",
+                        "Provést synchronizaci úkolů podle plánu",
+                    )
+                } else {
+                    (
+                        "Smazat a synchronizovat",
+                        "Provést synchronizaci úkolů i s uvedeným mazáním",
+                    )
+                };
+                let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
+                body = body.push(self.confirm_buttons(confirm, !deletes.is_empty()));
+            }
             Prompt::ConfirmTrash { path, unlisted } => {
                 if self.deletes_directly() {
                     body =
@@ -822,12 +851,17 @@ impl Samar {
                     ),
                 ]));
             }
-            Prompt::ConfirmForgetVault { .. } | Prompt::ConfirmDisconnect { .. } => {
+            Prompt::ConfirmForgetVault { .. }
+            | Prompt::ConfirmDisconnect { .. }
+            | Prompt::ConfirmDisconnectCalendar { .. } => {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
                     body = body.push(self.label(detail, colors.muted));
                     // Odpojení maže uložené heslo, odebrání ze seznamu nic.
-                    let deletes = matches!(prompt, Prompt::ConfirmDisconnect { .. });
+                    let deletes = matches!(
+                        prompt,
+                        Prompt::ConfirmDisconnect { .. } | Prompt::ConfirmDisconnectCalendar { .. }
+                    );
                     body = body.push(
                         self.confirm_buttons((confirm, detail, Message::PromptSubmit), deletes),
                     );
@@ -1522,6 +1556,12 @@ impl Samar {
             } else {
                 part(label, style::color(colors.muted), Some(Yields::Sync))
             });
+        }
+        if let Some((label, bad)) = self.caldav_status() {
+            items.push(part(
+                label,
+                style::color(if bad { colors.error } else { colors.muted }),
+            ));
         }
         items.extend(self.time_status());
         items.extend(self.notice_items());

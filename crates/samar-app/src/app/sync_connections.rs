@@ -1452,8 +1452,10 @@ fn vault_keys(vault: &Path) -> Vec<String> {
 
 /// Klíče, na které odkazuje platné připojení vaultu; smazat se nesmí.
 pub(super) fn live_keys(all: &SyncConnections, vault: &Path) -> Vec<String> {
+    // Heslo připojeného kalendáře platí bez ohledu na připojení WebDAV.
+    let calendar = super::caldav::live_keys(all, vault);
     let Some(record) = all.get(vault).filter(|record| !record.disconnected) else {
-        return Vec::new();
+        return calendar.into_iter().collect();
     };
     let password = record
         .password
@@ -1461,7 +1463,11 @@ pub(super) fn live_keys(all: &SyncConnections, vault: &Path) -> Vec<String> {
         .then(|| secrets::vault_slot_key(PASSWORD, vault, record.password_slot));
     let passphrase = (record.encrypt && record.passphrase.is_none())
         .then(|| secrets::vault_slot_key(PASSPHRASE, vault, record.passphrase_slot));
-    password.into_iter().chain(passphrase).collect()
+    password
+        .into_iter()
+        .chain(passphrase)
+        .chain(calendar)
+        .collect()
 }
 
 /// Vlastní ověření (na vlákně pozadí).

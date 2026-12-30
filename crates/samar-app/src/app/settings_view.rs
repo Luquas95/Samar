@@ -1800,6 +1800,9 @@ impl Samar {
                 if id == modules::SYNC {
                     rows.push(indent(self.sync_moved_line()));
                 }
+                if id == modules::CALDAV {
+                    rows.push(indent(self.calendar_moved_line()));
+                }
                 for setting in schema.iter().filter(|s| s.section == id) {
                     let option = self.option_row(window, setting, &window.scope, wide);
                     rows.push(indent(self.veiled(on, option)));

@@ -436,6 +436,7 @@ spustit ani posílat soubory na vlastní server:
   otevření). Když Jira dotaz odmítne (chyba v JQL, neexistující úkol), blok ukáže její důvod.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
 - **Synchronizace (WebDAV):** každý vault se svou složkou na serveru, viz níže.
+- **Úkoly v kalendáři (CalDAV):** úkoly s termínem v kalendářové službě, viz níže.
 
 ### Synchronizace (WebDAV)
 
@@ -492,6 +493,71 @@ každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
   Nepřenáší se připojení k serveru, historie verzí, koše, záchranné kopie, skripty ani rozšíření.
   Liší-li se nastavení na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako
   kopie „(konflikt …)“.
+
+### Úkoly v kalendáři (CalDAV)
+
+Modul **Úkoly v kalendáři (CalDAV)** posílá úkoly z poznámek do kalendářové služby (Nextcloud,
+Radicale, Baïkal a další servery CalDAV) a změny z ní vrací do poznámek. Úkoly pak vidíš a
+odškrtáváš i v aplikaci na úkoly v telefonu. Potřebuje zapnutý modul Úkoly.
+
+**Co se synchronizuje:** každý nedokončený úkol s termínem (`📅`) dostane ve službě jednu položku
+úkolu (`VTODO`); když ho pak dokončíš nebo zrušíš, stav se přenese. Úkoly bez termínu a úkoly už
+hotové zůstávají jen v poznámkách. Řádky v poznámkách zůstanou čisté, vazbu na položku ve službě si
+Samar pamatuje ve vaultu v souboru `.samar/caldav-state.json`.
+
+| V poznámce | Ve službě |
+|---|---|
+| text úkolu | název |
+| termín `📅` | termín |
+| začátek `🛫` | začátek |
+| plánované datum `⏳` | plánované datum (vlastní pole Samaru, jiné aplikace ho neukazují) |
+| priorita `🔺 ⏫ 🔼 🔽 ⏬` | priorita |
+| stav: otevřený, rozpracovaný, hotový, zrušený | stav |
+| opakování `🔁` | opakování |
+
+**Připojení** se nastavuje v **Nastavení → Vaulty**, na kartě vaultu v části „Úkoly v kalendáři“:
+
+1. Zvol „Připojit kalendář…“ a vyplň adresu, uživatele (např. `user`) a heslo. Kde to služba
+   nabízí, použij **heslo aplikace**, ne heslo k účtu; u účtu s dvoufázovým ověřením to jinak nejde.
+2. Adresa může být přímo kalendář pro úkoly (např. `https://server.example/dav/kalendare/ukoly/`),
+   nebo jen adresa účtu či serveru. „Najít kalendáře“ se pak přihlásí, vypíše kalendáře, do kterých
+   jdou ukládat úkoly, a výběr vyplní adresu.
+3. „Ověřit“ zkusí přihlášení a zjistí, jestli kalendář přijímá úkoly; nic nezapisuje. Hlášku „Na
+   téhle adrese není kalendář pro úkoly“ vyřeší „Najít kalendáře“.
+4. **Synchronizovat každých** tolik minut (0 = jen ručně) a **Povolit nešifrované http://** (jen pro
+   server v důvěryhodné síti) fungují jako u WebDAV. „Uložit“ připojení uloží.
+
+Heslo je v systémové klíčence, připojení v souboru `sync.toml` vedle globálního `config.toml`, nikdy
+ve vaultu. Bez dostupné klíčenky se Samar zeptá, jestli smí heslo uložit čitelně do `sync.toml`.
+
+- **Spuštění:** „Synchronizovat úkoly teď“ na kartě otevřeného vaultu, příkaz „Synchronizovat úkoly
+  s kalendářem teď“, nebo samo po nastavených minutách. Synchronizuje se jen otevřený vault a nikdy
+  současně se synchronizací souborů. Výsledek je ve stavovém řádku (např. „Úkoly 14:05: 2 nahrány,
+  1 změněn“) a na kartě vaultu.
+- **První synchronizace** s kalendářem nejdřív ukáže plán: kolik úkolů se nahraje, kolik jich
+  přibude v poznámkách a kolik se změní. Provede se až po potvrzení a sama od sebe se nespustí.
+- **Nové úkoly ze služby** se připíšou do denní poznámky dne svého termínu (volba „Nové úkoly ze
+  služby ukládat do denní poznámky dne termínu“, potřebuje modul Denní poznámky); chybějící denní
+  poznámka se založí. Jinak jdou do poznámky z volby „Poznámka pro nové úkoly ze služby, které do
+  denní poznámky nejdou“ (výchozí „Přijaté úkoly“) v kořeni vaultu.
+- **Mazání:** úkol smazaný ve službě se v poznámce označí jako zrušený, řádek nezmizí. Úkol smazaný
+  z poznámky (nebo úkol, kterému zmizel termín) se smaže i ve službě.
+- **Pojistka proti hromadnému mazání:** má-li jeden běh smazat nebo zrušit víc než tři úkoly nebo
+  víc než čtvrtinu synchronizovaných, nic nesmaže a zeptá se na potvrzení s jejich počtem. Enter
+  takový dialog nepotvrdí. Odmítnuté mazání se znovu nabídne až při ručním spuštění.
+- **Konflikty** se řeší po polích: změníš-li v poznámce termín a ve službě prioritu, platí obojí.
+  Změní-li se stejné pole na obou stranách, vyhraje novější změna a dosavadní verze poznámky se
+  uloží do historie verzí (je-li modul Historie zapnutý).
+- **Úprava a odpojení:** „Upravit připojení“ a „Odpojit“ v části „Úkoly v kalendáři“. Odpojení
+  odstraní připojení a uložené heslo; úkoly v poznámkách i ve službě zůstanou.
+
+Omezení:
+
+- Synchronizují se jen úkoly, ne události kalendáře.
+- Termíny jsou celé dny. Čas dne nastavený ve službě se v poznámce neukazuje.
+- U opakování „when done“ je ve službě jen aktuální výskyt úkolu.
+- Přihlášení je jménem a heslem; služby, které vyžadují přihlášení přes prohlížeč (OAuth), připojit
+  nejdou.
 
 ## Nastavení a zkratky
 

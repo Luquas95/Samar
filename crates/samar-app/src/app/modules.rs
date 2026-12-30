@@ -19,9 +19,9 @@ use super::settings::Scope;
 
 /// Volby modulů jsou ve sdíleném schématu (`samar-settings`), stejné na Androidu.
 pub(crate) use samar_settings::{
-    agent_settings, canvas_settings, drawio_settings, excalidraw_settings, global_only,
-    graph_settings, html_theme_setting, jira_settings, map_network_setting, media_settings,
-    reader_settings, spell_languages_setting, sync_settings,
+    agent_settings, caldav_settings, canvas_settings, drawio_settings, excalidraw_settings,
+    global_only, graph_settings, html_theme_setting, jira_settings, map_network_setting,
+    media_settings, reader_settings, spell_languages_setting, sync_settings,
 };
 
 pub(crate) const WORD_COUNT: &str = samar_core::module_ids::WORD_COUNT;
@@ -45,6 +45,7 @@ pub(crate) const AGENT: &str = samar_core::module_ids::AGENT;
 pub(crate) const JIRA: &str = samar_core::module_ids::JIRA;
 pub(crate) const MEDIA_IMPORT: &str = samar_core::module_ids::MEDIA_IMPORT;
 pub(crate) const SYNC: &str = samar_core::module_ids::SYNC;
+pub(crate) const CALDAV: &str = samar_core::module_ids::CALDAV;
 pub(crate) const OUTLINE: &str = samar_core::module_ids::OUTLINE;
 pub(crate) const PROPERTIES: &str = samar_core::module_ids::PROPERTIES;
 pub(crate) const TAGS: &str = samar_core::module_ids::TAGS;
@@ -143,6 +144,10 @@ fn statblock(ctx: &mut ModuleCtx) {
 
 fn sync(ctx: &mut ModuleCtx) {
     ctx.command("sync-now", "Synchronizovat vault (WebDAV) teď", "");
+}
+
+fn caldav(ctx: &mut ModuleCtx) {
+    ctx.command("caldav-now", "Synchronizovat úkoly s kalendářem teď", "");
 }
 
 fn agent(ctx: &mut ModuleCtx) {
@@ -365,7 +370,7 @@ type Compiled = (bool, &'static str, fn(&mut ModuleCtx));
 pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
     // Manifesty (id, název, popis, závislosti) jsou sdílené v `samar_core::BUILTIN_MODULES`;
     // tady je k nim registrace a Cargo feature, kterou jde modul vynechat.
-    let all: [Compiled; 48] = [
+    let all: [Compiled; 49] = [
         (cfg!(feature = "word-count"), WORD_COUNT, word_count),
         (cfg!(feature = "tasks"), TASKS, tasks),
         (cfg!(feature = "task-views"), TASK_VIEWS, task_views),
@@ -379,6 +384,7 @@ pub(crate) fn builtin() -> Vec<Box<dyn Module>> {
         (cfg!(feature = "statblock"), STATBLOCK, statblock),
         (cfg!(feature = "map"), MAP, map),
         (cfg!(feature = "sync"), SYNC, sync),
+        (cfg!(feature = "caldav"), CALDAV, caldav),
         (cfg!(feature = "agent"), AGENT, agent),
         (cfg!(feature = "jira"), JIRA, jira),
         (cfg!(feature = "media-import"), MEDIA_IMPORT, media_import),
@@ -469,6 +475,7 @@ impl Samar {
         self.apply_modules();
         // Jiný vault nebo změněné nastavení: platné připojení se zjistí znovu.
         let _ = self.sync_refresh();
+        let _ = self.caldav_refresh();
     }
 
     /// Promítne zapnuté moduly do editorů (vykreslované bloky) a pravého panelu.
@@ -655,7 +662,8 @@ mod tests {
         assert!(
             labels
                 .iter()
-                .any(|l| l == "Modul: vypnout Úkoly (vypne i: Pohledy na úkoly, Čas)"),
+                .any(|l| l
+                    == "Modul: vypnout Úkoly (vypne i: Pohledy na úkoly, Čas, Úkoly v kalendáři (CalDAV))"),
             "{labels:?}"
         );
         app.notice = Some("starší hláška".into());
@@ -664,7 +672,11 @@ mod tests {
         let confirm = crate::app::Prompt::ConfirmModuleOff {
             id: TASKS,
             name: "Úkoly".into(),
-            dependents: vec!["Pohledy na úkoly".into(), "Čas".into()],
+            dependents: vec![
+                "Pohledy na úkoly".into(),
+                "Čas".into(),
+                "Úkoly v kalendáři (CalDAV)".into(),
+            ],
             scope: Scope::Vault,
         };
         assert_eq!(app.prompt.as_ref(), Some(&confirm));

@@ -9,9 +9,9 @@ pub use samar_core::settings::{Kind, Setting, Value};
 
 use samar_core::Period;
 use samar_core::module_ids::{
-    AGENT, CANVAS, DAILY_NOTES, DRAWIO, EMOJI, EXCALIDRAW, EXPORT, FOLDER_NOTES, GRAPH, HISTORY,
-    JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASK_VIEWS, TASKS,
-    TEMPLATES, TIME,
+    AGENT, CALDAV, CANVAS, DAILY_NOTES, DRAWIO, EMOJI, EXCALIDRAW, EXPORT, FOLDER_NOTES, GRAPH,
+    HISTORY, JIRA, LINK_PREVIEW, LINTER, MAP, MEDIA_IMPORT, READER, SPELLCHECK, SYNC, TASK_VIEWS,
+    TASKS, TEMPLATES, TIME,
 };
 
 /// Předpona voleb, které se zapisují do `theme.toml` místo `config.toml`.
@@ -54,6 +54,7 @@ pub fn module_settings(id: &str) -> Vec<Setting> {
         TIME => time_settings(),
         MAP => vec![map_network_setting()],
         SYNC => sync_settings(),
+        CALDAV => caldav_settings(),
         AGENT => agent_settings(),
         JIRA => jira_settings(),
         MEDIA_IMPORT => media_settings(),
@@ -1314,6 +1315,29 @@ pub fn sync_settings() -> Vec<Setting> {
             description: "Spolu s poznámkami se přenáší i nastavení vaultu ze složky .samar: volby, vzhled, typy vlastností, záložky, slovník, nástěnky a šablony. Přihlášení k synchronizaci, historie, koše, skripty ani rozšíření se nepřenášejí. Jen globální nastavení.",
             kind: Kind::Bool,
             default: Value::Bool(true),
+        },
+    ]
+}
+
+/// Kam jdou úkoly, které vznikly v kalendářové službě. Připojení samo (adresa, přihlášení,
+/// interval) je mimo vault v `sync.toml`, ne tady.
+pub fn caldav_settings() -> Vec<Setting> {
+    vec![
+        Setting {
+            key: "caldav.daily-note",
+            section: CALDAV,
+            label: "Nové úkoly ze služby ukládat do denní poznámky dne termínu",
+            description: "Úkol, který vznikl v kalendářové službě, se připíše do denní poznámky dne svého termínu (chybějící se založí). Potřebuje zapnutý modul Denní poznámky; jinak a bez termínu jde úkol do poznámky níže.",
+            kind: Kind::Bool,
+            default: Value::Bool(true),
+        },
+        Setting {
+            key: "caldav.inbox",
+            section: CALDAV,
+            label: "Poznámka pro nové úkoly ze služby, které do denní poznámky nejdou",
+            description: "Název poznámky v kořeni vaultu (bez přípony .md). Když neexistuje, založí se.",
+            kind: Kind::Text,
+            default: Value::Text("Přijaté úkoly".to_owned()),
         },
     ]
 }

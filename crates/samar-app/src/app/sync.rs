@@ -299,10 +299,11 @@ impl Samar {
         if self.keyring_busy() || self.secret_option_waits() {
             return Some(KEYRING_POLL);
         }
-        if self.sync_running() || self.sync_testing() {
+        if self.sync_running() || self.sync_testing() || self.caldav_working() {
             return Some(RUNNING_POLL);
         }
-        (self.module_on(modules::SYNC) && self.sync.interval > 0).then_some(IDLE_POLL)
+        ((self.module_on(modules::SYNC) && self.sync.interval > 0) || self.caldav_scheduled())
+            .then_some(IDLE_POLL)
     }
 
     pub(super) fn sync_running(&self) -> bool {
@@ -352,6 +353,13 @@ impl Samar {
         if self.sync_saving() {
             if manual {
                 self.inform("Ještě se ukládá připojení, zkus to za chvíli.");
+            }
+            return;
+        }
+        // Synchronizace úkolů zapisuje do stejných poznámek: vždy po sobě.
+        if self.caldav_running() {
+            if manual {
+                self.inform("Právě se synchronizují úkoly. Soubory synchronizuj, až skončí.");
             }
             return;
         }
@@ -432,9 +440,10 @@ impl Samar {
             self.keyring.opened = true;
             self.refresh_shown_vaults();
         }
+        let calendar = self.caldav_poll(now);
         let task = self.keyring_poll();
         self.sync_run_poll(now);
-        task
+        Task::batch([calendar, task])
     }
 
     /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
@@ -517,7 +526,8 @@ impl Samar {
         }
         match self.sync.next {
             None => self.sync.next = Some(now + Duration::from_secs(minutes * 60)),
-            Some(due) if now >= due => {
+            // Dokud běží synchronizace úkolů, počká na její konec.
+            Some(due) if now >= due && !self.caldav_running() => {
                 self.sync.next = Some(now + Duration::from_secs(minutes * 60));
                 self.sync_start(false);
             }

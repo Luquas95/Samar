@@ -5190,3 +5190,46 @@ fn texts_point_to_forms_and_name_things_once() {
         assert!(shows(&app, "Hlavní barva"), "{query}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_calendar_for_tasks_connects_and_disconnects_on_the_vault_card() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    assert!(shows(&page.app, "Úkoly v kalendáři"));
+    assert!(shows(&page.app, "Připojit kalendář…"));
+    page.send(VaultsMessage::ConnectCalendar(vault.clone()));
+    assert!(shows(&page.app, "Adresa kalendáře") && shows(&page.app, "Najít kalendáře"));
+    assert!(!shows(&page.app, "Adresa WebDAV"));
+    // Chyba je pod svým polem a nic se neuloží.
+    page.send(VaultsMessage::Save);
+    assert!(shows(
+        &page.app,
+        "Zadej adresu kalendáře, účtu nebo serveru."
+    ));
+    page.fill("https://server.example/cal/ukoly/", "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::Interval("15".into())));
+    // Formulář WebDAV rozepsané údaje kalendáře nezahodí mlčky.
+    page.send(VaultsMessage::Connect(vault.clone()));
+    assert!(shows(&page.app, "Připojení není uložené"));
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(shows(&page.app, "Adresa kalendáře") && !page.form_open());
+    page.save();
+    let window = page.app.settings.as_ref().unwrap();
+    assert!(window.vaults.calendar.is_none(), "formulář se zavřel");
+    let saved = page.connections();
+    assert!(saved.contains("[[caldav]]") && saved.contains("interval = 15"));
+    assert!(!saved.contains("tajne-heslo"), "heslo je v klíčence");
+    assert!(shows(&page.app, "Kalendář připojen."));
+    assert!(shows(&page.app, "Synchronizovat úkoly teď"));
+    assert!(shows(&page.app, "Zatím nesynchronizováno."));
+    // Odpojení se ptá; smaže připojení i heslo.
+    page.send(VaultsMessage::DisconnectCalendar(vault));
+    assert!(shows(&page.app, "Odpojit kalendář od vaultu „otevreny“?"));
+    let _ = page.app.update(Message::PromptSubmit);
+    page.settle();
+    assert!(!page.connections().contains("[[caldav]]"));
+    assert!(shows(&page.app, "Připojit kalendář…"));
+    assert!(!shows(&page.app, "Synchronizovat úkoly teď"));
+}
