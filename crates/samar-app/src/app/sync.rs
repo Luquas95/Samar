@@ -230,19 +230,56 @@ fn plan_lines(report: &Report) -> Vec<String> {
 }
 
 /// Řádky pro dialog s mazáním, které čeká na potvrzení.
-fn delete_lines(deletes: &[String]) -> Vec<String> {
-    const SHOWN: usize = 10;
+/// Říká, kde se co smaže: `local` jsou ta z `deletes`, která by smazala soubor v počítači,
+/// ostatní by ho smazala na serveru. Z každé skupiny nejvýš [`SHOWN_NAMES`] názvů.
+fn delete_lines(deletes: &[String], local: &[String]) -> Vec<String> {
     let mut lines = vec![format!(
-        "Synchronizace by smazala {} najednou (na serveru nebo v zařízení). \
-         Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
+        "Synchronizace by najednou smazala {}.",
         super::bars::plural(deletes.len(), "soubor", "soubory", "souborů")
     )];
-    lines.push(deletes[..deletes.len().min(SHOWN)].join(", "));
-    if deletes.len() > SHOWN {
-        lines.push(format!("a dalších {}", deletes.len() - SHOWN));
+    for (here, title) in [
+        (false, "Smaže se na serveru:"),
+        (true, "Smaže se v tomto počítači:"),
+    ] {
+        let names: Vec<&str> = deletes
+            .iter()
+            .filter(|path| local.contains(path) == here)
+            .map(String::as_str)
+            .collect();
+        if let Some(line) = named(title, &names) {
+            lines.push(line);
+        }
     }
+    lines.push("Častěji je to chyba (odpojený disk, prázdný server) než záměr.".to_owned());
+    lines.push(STAYS_WAITING.to_owned());
     lines
 }
+
+/// Nejvýš tolik názvů dotaz na mazání vypíše v jedné skupině.
+pub(super) const SHOWN_NAMES: usize = 5;
+
+/// Věta dotazu na mazání o tom, co udělá zrušení.
+pub(super) const STAYS_WAITING: &str =
+    "Když zrušíš, nic se nezmění a dotaz zůstane ve stavovém řádku.";
+
+/// Řádek „nadpis: názvy“ s nejvýš [`SHOWN_NAMES`] názvy a počtem zbylých; bez názvů žádný.
+pub(super) fn named(title: &str, names: &[&str]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let shown = names[..names.len().min(SHOWN_NAMES)].join(", ");
+    Some(if names.len() > SHOWN_NAMES {
+        format!("{title} {shown} a další {}", names.len() - SHOWN_NAMES)
+    } else {
+        format!("{title} {shown}")
+    })
+}
+
+/// Začátek chyby klienta, když se se serverem nejde spojit.
+const UNREACHABLE: &str = "Spojení s WebDAV se nezdařilo";
+
+/// Co říct, když server neodpovídá; technický důvod patří do bubliny.
+pub(super) const SERVER_SILENT: &str = "Server neodpovídá. Zkontroluj adresu a připojení k síti.";
 
 /// Souhrn běhu pro stavový řádek.
 fn summary(report: &Report) -> String {
@@ -258,23 +295,17 @@ fn summary(report: &Report) -> String {
             parts.push(format!("{count} {word}"));
         }
     }
-    let base = if parts.is_empty() {
+    if !report.held_deletes.is_empty() {
+        parts.push(waiting_deletes(report.held_deletes.len()));
+    }
+    if !report.errors.is_empty() {
+        parts.push(format!("chyb: {}", report.errors.len()));
+    }
+    // „Beze změn“ vedle chyby nebo čekajícího mazání by mátlo.
+    if parts.is_empty() {
         "beze změn".to_owned()
     } else {
         parts.join(", ")
-    };
-    let base = if report.held_deletes.is_empty() {
-        base
-    } else {
-        format!(
-            "{base}, {} smazání čeká na potvrzení",
-            report.held_deletes.len()
-        )
-    };
-    if report.errors.is_empty() {
-        base
-    } else {
-        format!("{base}, chyb: {}", report.errors.len())
     }
 }
 
@@ -295,17 +326,18 @@ impl Samar {
             return Task::none();
         }
         let held = match &self.sync.last {
-            Some((_, Ok(report))) if !report.held_deletes.is_empty() => {
-                Some(report.held_deletes.clone())
-            }
+            Some((_, Ok(report))) if !report.held_deletes.is_empty() => Some((
+                report.held_deletes.clone(),
+                delete_lines(&report.held_deletes, &report.held_local),
+            )),
             _ => None,
         };
         match held {
-            Some(deletes) => {
+            Some((deletes, lines)) => {
                 // Dotaz si vezme klávesnici: Enter ani psaní nesmí skončit v poznámce.
                 self.ask_over_settings(Prompt::ConfirmSync {
                     first: false,
-                    lines: delete_lines(&deletes),
+                    lines,
                     deletes,
                 });
                 Task::none()
@@ -413,18 +445,27 @@ impl Samar {
                     asks: held > 0,
                 })
             }
-            Some((at, Err(error))) => Some(Status {
-                label: "Sync: selhal".to_owned(),
-                full: format!("Sync {at} selhal: {error}"),
-                detail: None,
-                bad: true,
-                asks: false,
-            }),
+            Some((at, Err(error))) => {
+                // Nedostupný server srozumitelně; technický důvod jen do bubliny.
+                let (text, detail) = if error.starts_with(UNREACHABLE) {
+                    (SERVER_SILENT, Some(error.clone()))
+                } else {
+                    (error.as_str(), None)
+                };
+                Some(Status {
+                    label: "Sync: nepovedlo se".to_owned(),
+                    full: format!("Sync {at}: nepovedlo se. {text}"),
+                    detail,
+                    bad: true,
+                    asks: false,
+                })
+            }
             None => None,
         }
     }
 
     /// Celý text stavu a jestli jde o chybu (pro kartu vaultu).
+    #[cfg(test)]
     pub(crate) fn sync_status(&self) -> Option<(String, bool)> {
         self.sync_state().map(|state| (state.full, state.bad))
     }
@@ -586,7 +627,7 @@ impl Samar {
                 {
                     self.ask_over_settings(Prompt::ConfirmSync {
                         first: false,
-                        lines: delete_lines(&report.held_deletes),
+                        lines: delete_lines(&report.held_deletes, &report.held_local),
                         deletes: report.held_deletes.clone(),
                     });
                 }
@@ -695,16 +736,31 @@ mod tests {
         assert_eq!(lines[2], "Smaže se na serveru (1): x.md");
         assert_eq!(plan_lines(&Report::default()).len(), 1);
         let deletes: Vec<String> = (0..12).map(|i| format!("d{i}.md")).collect();
-        let lines = delete_lines(&deletes);
+        // Dotaz říká, kde se co smaže, a z každé skupiny jmenuje nejvýš pět souborů.
+        let local: Vec<String> = deletes[..2].to_vec();
+        let lines = delete_lines(&deletes, &local);
+        assert_eq!(
+            lines,
+            [
+                "Synchronizace by najednou smazala 12 souborů.",
+                "Smaže se na serveru: d2.md, d3.md, d4.md, d5.md, d6.md a další 5",
+                "Smaže se v tomto počítači: d0.md, d1.md",
+                "Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
+                STAYS_WAITING,
+            ]
+        );
+        // Jen jeden směr: druhá skupina chybí.
+        let lines = delete_lines(&deletes[..2], &local);
         assert!(
-            lines[0].contains("12 souborů") && lines[2] == "a dalších 2",
+            lines.len() == 4 && lines[1] == "Smaže se v tomto počítači: d0.md, d1.md",
             "{lines:?}"
         );
+        // Čekající mazání se nehlásí jako „beze změn“.
         let held = Report {
             held_deletes: deletes,
             ..Report::default()
         };
-        assert_eq!(summary(&held), "beze změn, 12 smazání čeká na potvrzení");
+        assert_eq!(summary(&held), "12 smazání čeká na potvrzení");
     }
 
     #[test]
@@ -716,9 +772,19 @@ mod tests {
         let error = format!("Server odpověděl chybou.\n{}", "x".repeat(300));
         app.sync.last = Some(("10:00".into(), Err(error.clone())));
         let state = app.sync_state().unwrap();
-        assert_eq!(state.label, "Sync: selhal");
+        assert_eq!(state.label, "Sync: nepovedlo se");
         assert!(state.bad && !state.asks && state.full.ends_with(&error));
         assert_eq!(app.sync_status().unwrap().0, state.full);
+        // Nedostupný server: srozumitelná věta, technický důvod jen v bublině.
+        let error = format!("{UNREACHABLE}: dns error");
+        app.sync.last = Some(("10:00".into(), Err(error.clone())));
+        let state = app.sync_state().unwrap();
+        assert_eq!(state.label, "Sync: nepovedlo se");
+        assert_eq!(
+            state.full,
+            format!("Sync 10:00: nepovedlo se. {SERVER_SILENT}")
+        );
+        assert_eq!(state.detail, Some(error));
         // Mazání, které čeká po automatickém běhu: dotaz otevře až kliknutí na stav.
         let held = Report {
             held_deletes: vec!["b.md".to_owned(); 5],

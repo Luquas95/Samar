@@ -530,6 +530,8 @@ pub(crate) enum Prompt {
         first: bool,
         lines: Vec<String>,
         deletes: Vec<String>,
+        /// Kde by čekající mazání něco změnilo; podle toho se jmenuje dotaz i tlačítko.
+        side: caldav::Side,
     },
     /// Náhled hromadné operace s potvrzením (ADR 0048).
     ConfirmBulk {
@@ -1592,6 +1594,8 @@ impl Samar {
                         self.answer_secret_option(key, PlainAnswer::Drop);
                     } else if matches!(prompt, Prompt::ApproveExtension(_)) {
                         self.refresh_hashes();
+                    } else if matches!(prompt, Prompt::ConfirmTasks { first: true, .. }) {
+                        self.calendar_plan_closed();
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.

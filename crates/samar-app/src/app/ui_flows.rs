@@ -5247,6 +5247,8 @@ fn a_calendar_for_tasks_connects_and_disconnects_on_the_vault_card() {
         "neověřené připojení plán nepočítá"
     );
     assert!(shows(&page.app, "Synchronizovat úkoly teď"));
+    // Plán první synchronizace otevírá jen tohle tlačítko, žádný druhý odkaz vedle něj.
+    assert!(!shows(&page.app, "Zobrazit dotaz…") && !shows(&page.app, "Potvrdit mazání…"));
     assert!(shows(&page.app, "Zatím nesynchronizováno."));
     assert!(shows(
         &page.app,
@@ -5317,6 +5319,14 @@ fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
     assert!(matches!(app.prompt, Some(Prompt::ConfirmTasks { .. })));
     assert!(shows(app, "Smaže se v kalendáři: Úkol 1, Úkol 2, Úkol 3"));
     assert!(shows(app, "Označí se jako zrušené v poznámkách: Úkol 4"));
+    // Nadpis i tlačítko říkají, co se stane; o samotném mazání nemluví.
+    assert!(shows(app, "Potvrdit zrušení a smazání úkolů"));
+    assert!(shows(app, "Potvrdit a synchronizovat"));
+    assert!(!shows(app, "Smazat a synchronizovat"));
+    assert!(shows(
+        app,
+        "Když zrušíš, nic se nezmění a dotaz zůstane ve stavovém řádku."
+    ));
     type_text(&mut live, app, "x");
     live.named(app, Named::Enter);
     assert_eq!(app.editor.editor().text(), "ab\n", "nic se nezapsalo");
@@ -5330,13 +5340,20 @@ fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
     app.sync.last = Some((
         "10:00".to_owned(),
         Ok(samar_sync::engine::Report {
-            held_deletes: vec!["b.md".to_owned(); 5],
+            held_deletes: (1..=5).map(|n| format!("n{n}.md")).collect(),
+            held_local: vec!["n5.md".to_owned()],
             ..samar_sync::engine::Report::default()
         }),
     ));
     assert!(app.prompt.is_none(), "sám se dotaz neotevře");
     click(app, "Sync: 5 smazání čeká na potvrzení");
     assert!(matches!(app.prompt, Some(Prompt::ConfirmSync { .. })));
+    // Dotaz říká, kde se co smaže.
+    assert!(shows(
+        app,
+        "Smaže se na serveru: n1.md, n2.md, n3.md, n4.md"
+    ));
+    assert!(shows(app, "Smaže se v tomto počítači: n5.md"));
     type_text(&mut live, app, "x");
     live.named(app, Named::Enter);
     assert_eq!(app.editor.editor().text(), "ab\nc", "nic se nezapsalo");

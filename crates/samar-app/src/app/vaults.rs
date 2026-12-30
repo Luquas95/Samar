@@ -1180,11 +1180,11 @@ impl Samar {
             );
         let module_on = self.module_on(modules::SYNC);
         // Poslední synchronizace otevřeného vaultu; povedená připojení zároveň ověřila.
-        let last = self.sync_status().filter(|_| card.open && connected);
+        let last = self.sync_state().filter(|_| card.open && connected);
         if let SyncConnectionState::Own(own) | SyncConnectionState::Inherited(own) =
             &card.connection
             && connected
-            && last.as_ref().is_none_or(|(_, failed)| *failed)
+            && last.as_ref().is_none_or(|state| state.bad)
         {
             let verified = self
                 .sync_verified(&card.path, own)
@@ -1212,15 +1212,23 @@ impl Samar {
                     .wrap(),
                 );
             }
-            if let Some((status, failed)) = last {
-                info = info.push(if failed {
-                    self.outcome_line(status, true)
+            let asks = last.as_ref().is_some_and(|state| state.asks);
+            if let Some(state) = last {
+                info = info.push(if state.bad {
+                    let line = self.outcome_line(state.full, true);
+                    // Technický důvod jen v bublině.
+                    match state.detail {
+                        Some(detail) => {
+                            self.with_bubble(line, format!("Podrobnosti: {detail}"), None)
+                        }
+                        None => line,
+                    }
                 } else {
-                    self.long_text(status, c.muted)
+                    self.long_text(state.full, c.muted)
                 });
             }
             // Mazání, které čeká na potvrzení: automatický běh se sám neptá.
-            if self.sync_state().is_some_and(|state| state.asks) {
+            if asks {
                 info = info.push(self.stop_link(
                     vault_stop("sync-ask", &card.path),
                     "Potvrdit mazání…",

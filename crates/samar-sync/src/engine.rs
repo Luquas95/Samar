@@ -81,6 +81,8 @@ pub struct Report {
     pub plan: Vec<Action>,
     /// Smazání, která čekají na potvrzení uživatele (příliš mnoho najednou); neproběhla.
     pub held_deletes: Vec<String>,
+    /// Která z čekajících smazání by smazala soubor v zařízení; ostatní by ho smazala na serveru.
+    pub held_local: Vec<String>,
     /// Kolik starých kopií se smazalo z `.samar/sync-trash`.
     pub trash_removed: usize,
 }
@@ -707,6 +709,13 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         .filter(|path| hold && !options.confirmed_deletes.iter().any(|c| c == *path))
         .map(|path| (*path).to_owned())
         .collect();
+    report.held_local = actions
+        .iter()
+        .filter(|a| matches!(a, Action::DeleteLocal(_)))
+        .map(Action::path)
+        .filter(|path| held.iter().any(|h| h == path))
+        .map(str::to_owned)
+        .collect();
     if options.dry_run {
         report.plan = actions;
         report.held_deletes = held;
@@ -1284,6 +1293,8 @@ mod tests {
         remote.files.lock().expect("zámek").clear();
         let report = run(dir.path(), &remote);
         assert_eq!((report.held_deletes.len(), report.deleted_local), (20, 0));
+        // Zpráva říká i směr: tahle smazání by proběhla v zařízení.
+        assert_eq!(report.held_local, report.held_deletes);
         assert_eq!(read(dir.path(), "n3.md"), "x");
         // Nic se nezapomnělo: další běh se ptá znovu.
         assert_eq!(run(dir.path(), &remote).held_deletes.len(), 20);
@@ -1321,6 +1332,8 @@ mod tests {
         }
         let report = run(dir.path(), &remote);
         assert_eq!((report.deleted_remote, report.held_deletes.len()), (0, 4));
+        // Soubory zmizely v zařízení: smazaly by se na serveru, ne tady.
+        assert!(report.held_local.is_empty());
         assert!(remote.text("n4.md").is_some());
     }
 

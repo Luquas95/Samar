@@ -15,14 +15,18 @@ use super::{
     CalendarDraft, DISCONNECTING, FIELD_WIDTH, FormEdit, Hidden, INTERVAL_FIELD, VaultCard,
     VaultsMessage, VaultsPage, WAITING, edit, field_key, msg, not_stored, vault_stop,
 };
-use crate::app::caldav::{Consent, ProbeKind, ProbeResult, ProbeState, SaveDone, keeps_password};
+use crate::app::caldav::{
+    Consent, ProbeKind, ProbeResult, ProbeState, SaveDone, UNVERIFIED, keeps_password,
+};
 use crate::app::focus_ring::stop_id;
 use crate::app::settings::{After, ScrollTarget, SettingsMessage, VAULTS, field_id, focus_id};
 use crate::app::settings_view::{NumberField, step_of};
 use crate::app::sync_connections::{FormError, FormField, SaveError};
 use crate::app::{Message, Prompt, Samar, modules};
-use crate::icons::{self, Icon};
 use crate::{secrets, style};
+
+/// Chyba u adresy, která není kalendář, když je na serveru z čeho vybírat.
+const PICK_ONE: &str = "Tohle není kalendář pro úkoly. Vyber jeden ze seznamu níže.";
 
 impl Samar {
     pub(super) fn open_calendar(&self) -> Option<&CalendarDraft> {
@@ -51,6 +55,19 @@ impl Samar {
         {
             form.error = None;
             form.fields.url = url;
+        }
+    }
+
+    /// Plán první synchronizace se zavřel bez potvrzení: klávesnici dostane tlačítko, které ho
+    /// otevře znovu.
+    pub(in crate::app) fn calendar_plan_closed(&mut self) {
+        if let Some(window) = &mut self.settings
+            && window.section == VAULTS
+        {
+            let page = &mut window.vaults;
+            if let Some(card) = page.cards.iter().find(|card| card.open) {
+                page.focus = Some(vault_stop("calendar-sync", &card.path));
+            }
         }
     }
 
@@ -122,8 +139,15 @@ impl Samar {
                     form.error = None;
                     form.fields.url.clone_from(&found[0].url);
                 }
-                // Nalezené kalendáře nahradí chybu, kvůli které se hledalo.
-                Some(Ok(ProbeResult::Found(_))) => form.error = None,
+                // Odmítnutá adresa zůstane označená, dokud si uživatel nevybere ze seznamu;
+                // hledání z vlastní vůle žádnou chybu nemá.
+                Some(Ok(ProbeResult::Found(_))) => {
+                    form.error = form
+                        .error
+                        .take()
+                        .filter(|error| error.field == Some(FormField::Url))
+                        .map(|_| FormError::at(FormField::Url, PICK_ONE));
+                }
                 // Chybu zkoušky ukáže formulář místo té dosavadní.
                 Some(Err(_)) => form.error = None,
                 Some(Ok(ProbeResult::Tested(_))) | None => {}
@@ -204,7 +228,9 @@ impl Samar {
                     task = self.continue_after(next);
                 }
                 if !closing || self.settings.is_none() {
-                    self.calendar_note(&vault, Some(text), false);
+                    // Neověřené připojení je upozornění, ne potvrzení.
+                    let unverified = text.starts_with(UNVERIFIED);
+                    self.calendar_note(&vault, Some(text), unverified);
                 }
                 // Nové připojení: plán první synchronizace hned, uživatel nemusí hledat tlačítko.
                 if plan && stays {
@@ -360,15 +386,24 @@ impl Samar {
                     for error in self.caldav_errors().iter().take(3) {
                         info = info.push(self.long_text(error.clone(), c.error));
                     }
-                    // Plán nebo mazání, které čeká na potvrzení: automatický běh se sám neptá.
-                    if self.caldav_state().is_some_and(|state| state.asks) {
-                        info = info.push(self.stop_link(
-                            vault_stop("calendar-ask", &card.path),
-                            "Zobrazit dotaz…",
-                            true,
-                            Message::CalDavAsk,
-                            "Ukázat, co čeká na potvrzení, a rozhodnout o tom".to_owned(),
-                        ));
+                    // Co se při posledním konfliktu zahodilo, jmenovitě.
+                    for line in self.caldav_conflicts() {
+                        info = info.push(self.long_text(line, c.muted));
+                    }
+                    // Mazání, které čeká na potvrzení: automatický běh se sám neptá. Plán první
+                    // synchronizace otevírá jen zvýrazněné tlačítko níže.
+                    if self.caldav_deletes_waiting() {
+                        info = info.push(
+                            self.stop_link(
+                                vault_stop("calendar-ask", &card.path),
+                                "Potvrdit mazání…",
+                                true,
+                                Message::CalDavAsk,
+                                "Ukázat, které úkoly by synchronizace smazala nebo zrušila, a \
+                             rozhodnout o tom"
+                                    .to_owned(),
+                            ),
+                        );
                     }
                 }
             }
@@ -616,44 +651,59 @@ impl Samar {
             };
             // Pokyn je přímo nad seznamem, ne až na konci formuláře.
             list = list.push(self.small("Vyber kalendář:".to_owned(), c.fg));
-            let mut picked = None;
             for calendar in found {
                 let name = name_of(calendar);
                 let selected = calendar.url == form.fields.url.trim();
-                if selected {
-                    picked = Some(name);
+                // Výběr jednoho z několika: kolečko, u vybraného plné.
+                let (ring, dot) = (style::color(c.muted), style::color(c.accent));
+                let inner = (side / 2.0).round();
+                let mark = container(container(Space::new().width(inner).height(inner)).style(
+                    move |_| container::Style {
+                        background: selected.then(|| dot.into()),
+                        border: iced::Border {
+                            radius: (inner / 2.0).into(),
+                            ..iced::Border::default()
+                        },
+                        ..container::Style::default()
+                    },
+                ))
+                .center(side)
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        color: if selected { dot } else { ring },
+                        width: 1.0,
+                        radius: (side / 2.0).into(),
+                    },
+                    ..container::Style::default()
+                });
+                let mut label = column![
+                    text(name.to_owned())
+                        .font(self.ui_font.font)
+                        .size(size)
+                        .color(style::color(if selected { c.heading } else { c.fg }))
+                ];
+                // Adresa jen tam, kde názvy samy kalendáře nerozliší.
+                let twin = found
+                    .iter()
+                    .filter(|other| name_of(other) == name)
+                    .nth(1)
+                    .is_some();
+                if twin && name != calendar.url {
+                    label = label.push(self.small(calendar.url.clone(), c.muted));
                 }
-                // Výběr jednoho z několika: vybraný má značku, ostatní prázdné místo.
-                let mark: Element<'a, Message> = if selected {
-                    icons::decor(Icon::Check, style::color(c.accent), side)
-                } else {
-                    Space::new().width(side).height(side).into()
-                };
-                let label = text(name.to_owned())
-                    .font(self.ui_font.font)
-                    .size(size)
-                    .color(style::color(if selected { c.heading } else { c.fg }));
                 let message =
                     (!busy).then(|| msg(VaultsMessage::PickCalendar(calendar.url.clone())));
                 let theme = self.theme.clone();
-                let choice = button(row![mark, label].spacing(6).align_y(Alignment::Center))
+                let choice = button(row![mark, label].spacing(8).align_y(Alignment::Center))
                     .padding([3, 6])
                     .width(Length::Fill)
                     .on_press_maybe(message.clone())
                     .style(move |_, status| style::flat_button(&theme, selected, status));
-                let tip = if selected {
-                    format!("Vybraný kalendář: {}", calendar.url)
-                } else {
-                    format!("Vybrat kalendář „{name}“: {}", calendar.url)
-                };
                 list = list.push(self.stop_text(
                     stop_id("calendar-pick", &calendar.url),
-                    self.with_tip(choice, tip),
+                    choice,
                     message,
                 ));
-            }
-            if let Some(name) = picked {
-                list = list.push(self.outcome_line(format!("Vybráno: {name}"), false));
             }
         }
         container(list).width(Length::Fixed(FIELD_WIDTH)).into()
@@ -680,13 +730,31 @@ impl Samar {
             Some(ProbeState::Done(Ok(ProbeResult::Tested(text)))) => {
                 Some(self.outcome_line((*text).to_owned(), false))
             }
-            Some(ProbeState::Done(Ok(ProbeResult::Found(found)))) => Some(self.outcome_line(
-                format!(
-                    "Nalezeno: {}. Vybraný kalendář potvrď tlačítkem Uložit.",
-                    plural(found.len(), "kalendář", "kalendáře", "kalendářů")
-                ),
-                false,
-            )),
+            // Jediné potvrzení výběru: značka úspěchu až u vybraného kalendáře.
+            Some(ProbeState::Done(Ok(ProbeResult::Found(found)))) => {
+                let picked = found
+                    .iter()
+                    .find(|calendar| calendar.url == form.fields.url.trim());
+                Some(match picked {
+                    Some(calendar) => {
+                        let name = match calendar.name.trim() {
+                            "" => calendar.url.as_str(),
+                            name => name,
+                        };
+                        self.outcome_line(
+                            format!("Vybráno: {name}. Potvrď tlačítkem Uložit."),
+                            false,
+                        )
+                    }
+                    None => self.small(
+                        format!(
+                            "Nalezeno: {}. Vyber jeden.",
+                            plural(found.len(), "kalendář", "kalendáře", "kalendářů")
+                        ),
+                        c.fg,
+                    ),
+                })
+            }
             Some(ProbeState::Done(Err(_))) | None => None,
         };
         let error = error.map(|error| self.form_error_text(error));

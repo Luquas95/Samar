@@ -21,11 +21,11 @@ use samar_core::{Period, PeriodicNotes, Vault, plural};
 use samar_md::{TaskStatuses, ToggleOptions};
 use samar_sync::caldav::Item;
 use samar_sync::caldav::client::{CalDav, Calendar, Check, Collection};
-use samar_sync::caldav::sync::{self as engine, HeldDelete, Options, Report};
+use samar_sync::caldav::sync::{self as engine, Conflict, HeldDelete, Options, Report};
 
 use super::keyring::{Background, SecretState};
 use super::keyring_cleanup::keyring_gate;
-use super::sync::{Status, waiting_deletes};
+use super::sync::{SHOWN_NAMES, STAYS_WAITING, Status, named, waiting_deletes};
 use super::sync_connections::{FormError, FormField, SaveError};
 use super::{Message, Prompt, Samar, modules};
 use crate::secrets;
@@ -55,9 +55,6 @@ const NOT_A_CALENDAR: &str = "Na téhle adrese není kalendář pro úkoly, při
 
 /// Připojení je uložené, server se ale nepodařilo zastihnout.
 pub(crate) const UNVERIFIED: &str = "Uloženo, zatím neověřeno";
-
-/// Nejvýš tolik názvů úkolů dotaz na mazání vypíše v jedné skupině.
-const SHOWN_NAMES: usize = 5;
 
 /// Ověří adresu a přihlášení na serveru.
 pub(crate) type Verify = fn(&CalDavConnection, &str) -> Check;
@@ -183,8 +180,6 @@ struct Stored {
     unverified: Option<String>,
     /// Vault se s tímto kalendářem ještě nespojoval (nové připojení nebo jiný kalendář).
     fresh: bool,
-    /// Soubor, ve kterém zůstalo čitelné heslo.
-    plain: Option<PathBuf>,
     /// Klíč, pod který se zapsalo nové heslo.
     written: Option<String>,
     /// Klíč starého hesla, který klíčenka nesmazala, a proč.
@@ -241,6 +236,9 @@ pub(crate) struct CalDavState {
     running: Option<Running>,
     /// Poslední dokončený běh: čas a výsledek.
     last: Option<(String, Result<Report, String>)>,
+    /// Konflikty posledního běhu, který nějaké měl. Zůstávají i po dalších bězích bez
+    /// konfliktu, aby šlo dohledat, co se zahodilo; smaže je až odpojení kalendáře.
+    conflicts: Vec<Conflict>,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
     /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
@@ -268,6 +266,8 @@ struct Question {
     first: bool,
     lines: Vec<String>,
     deletes: Vec<String>,
+    /// Kde by čekající mazání něco změnilo.
+    side: Side,
 }
 
 /// Kam jdou úkoly, které vznikly ve službě.
@@ -398,11 +398,12 @@ fn plan_lines(report: &Report) -> Vec<String> {
     .filter(|(count, _)| *count > 0)
     .map(|(count, what)| format!("{what}: {}", tasks(count)))
     .collect();
-    if report.conflicts > 0 {
+    if !report.conflicts.is_empty() {
         lines.push(format!(
             "Na obou stranách se liší: {}. Platí novější změna.",
-            plural(report.conflicts, "údaj", "údaje", "údajů")
+            plural(report.conflicts.len(), "údaj", "údaje", "údajů")
         ));
+        lines.extend(conflict_lines(&report.conflicts));
     }
     if !report.held_deletes.is_empty() {
         lines.push(format!(
@@ -435,31 +436,135 @@ fn named_deletes(held: &[HeldDelete]) -> Vec<String> {
                 name => name,
             })
             .collect();
-        if names.is_empty() {
-            return None;
-        }
-        let shown = names[..names.len().min(SHOWN_NAMES)].join(", ");
-        Some(if names.len() > SHOWN_NAMES {
-            format!("{title} {shown} a další {}", names.len() - SHOWN_NAMES)
-        } else {
-            format!("{title} {shown}")
-        })
+        named(title, &names)
     })
     .collect()
 }
 
-/// Řádky pro dialog s mazáním, které čeká na potvrzení.
+/// Kde by čekající mazání něco změnilo; podle toho se jmenuje dotaz i jeho tlačítko.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    /// Úkoly se jen označí v poznámkách jako zrušené.
+    Notes,
+    /// Úkoly se smažou v kalendáři.
+    Calendar,
+    Both,
+}
+
+impl Side {
+    fn of(held: &[HeldDelete]) -> Self {
+        let notes = held.iter().any(|held| held.local);
+        let calendar = held.iter().any(|held| !held.local);
+        match (notes, calendar) {
+            (true, false) => Self::Notes,
+            (false, _) => Self::Calendar,
+            (true, true) => Self::Both,
+        }
+    }
+
+    /// Nadpis dotazu na čekající mazání.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Notes => "Potvrdit zrušení úkolů",
+            Self::Calendar => "Potvrdit smazání úkolů v kalendáři",
+            Self::Both => "Potvrdit zrušení a smazání úkolů",
+        }
+    }
+
+    /// Tlačítko, které čekající mazání potvrdí, a jeho bublina.
+    pub(crate) fn confirm(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Notes => (
+                "Označit jako zrušené",
+                "Označit uvedené úkoly v poznámkách jako zrušené a synchronizovat",
+            ),
+            Self::Calendar => (
+                "Smazat v kalendáři",
+                "Smazat uvedené úkoly v kalendáři a synchronizovat",
+            ),
+            Self::Both => (
+                "Potvrdit a synchronizovat",
+                "Provést synchronizaci úkolů i s uvedeným zrušením a smazáním",
+            ),
+        }
+    }
+}
+
+/// Řádky pro dialog s mazáním, které čeká na potvrzení. O úkolech, které se v poznámkách jen
+/// označí jako zrušené, se neříká, že zmizí.
 fn delete_lines(held: &[HeldDelete]) -> Vec<String> {
-    let mut lines = vec![format!(
-        "Synchronizace by najednou smazala nebo zrušila {}.",
-        tasks(held.len())
-    )];
+    let (first, last) = match Side::of(held) {
+        Side::Notes => (
+            format!(
+                "Synchronizace by najednou označila jako zrušené {}. V poznámkách zůstanou.",
+                tasks(held.len())
+            ),
+            "Častěji je to chyba (vyprázdněný kalendář) než záměr. Potvrď to jen tehdy, když jsi \
+             ty úkoly v kalendáři opravdu smazal.",
+        ),
+        Side::Calendar => (
+            format!(
+                "Synchronizace by najednou smazala v kalendáři {}.",
+                tasks(held.len())
+            ),
+            "Častěji je to chyba (přesunutá složka) než záměr. Potvrď to jen tehdy, když ty \
+             úkoly z poznámek opravdu měly zmizet.",
+        ),
+        Side::Both => (
+            format!(
+                "Synchronizace by najednou smazala nebo zrušila {}.",
+                tasks(held.len())
+            ),
+            "Častěji je to chyba (přesunutá složka, vyprázdněný kalendář) než záměr. Potvrď to \
+             jen tehdy, když to tak opravdu má být.",
+        ),
+    };
+    let mut lines = vec![first];
     lines.extend(named_deletes(held));
-    lines.push(
-        "Častěji je to chyba (přesunutá složka, vyprázdněný kalendář) než záměr. Potvrď to jen \
-         tehdy, když ty úkoly opravdu mají zmizet."
-            .to_owned(),
-    );
+    lines.push(last.to_owned());
+    lines.push(STAYS_WAITING.to_owned());
+    lines
+}
+
+/// Jeden konflikt: který úkol, čí hodnota zůstala a která se zahodila.
+fn conflict_line(conflict: &Conflict) -> String {
+    // Příčestí se shoduje s rodem údaje: „ponechán termín“, „ponechána priorita“.
+    let ending = match conflict.field {
+        "priorita" => "a",
+        "plánované datum" | "datum dokončení" | "opakování" => "o",
+        _ => "",
+    };
+    let value = |value: &str| match value.trim() {
+        "" => "(prázdné)".to_owned(),
+        value => value.to_owned(),
+    };
+    let (kept_from, dropped_from) = if conflict.note_won {
+        ("z poznámky", "z kalendáře")
+    } else {
+        ("z kalendáře", "z poznámky")
+    };
+    let name = match conflict.summary.trim() {
+        "" => "(bez názvu)",
+        name => name,
+    };
+    format!(
+        "{name}: ponechán{ending} {} {} {kept_from}, {dropped_from} zahozen{ending} {}",
+        conflict.field,
+        value(&conflict.kept),
+        value(&conflict.dropped)
+    )
+}
+
+/// Konflikty jmenovitě, nejvýš [`SHOWN_NAMES`] a počet zbylých.
+fn conflict_lines(conflicts: &[Conflict]) -> Vec<String> {
+    let mut lines: Vec<String> = conflicts
+        .iter()
+        .take(SHOWN_NAMES)
+        .map(conflict_line)
+        .collect();
+    if conflicts.len() > SHOWN_NAMES {
+        lines.push(format!("a další {}", conflicts.len() - SHOWN_NAMES));
+    }
     lines
 }
 
@@ -475,6 +580,7 @@ fn delete_question(report: &Report) -> Option<Question> {
         first: false,
         lines: delete_lines(held),
         deletes: hrefs(held),
+        side: Side::of(held),
     })
 }
 
@@ -486,6 +592,7 @@ fn question(dry_run: bool, manual: bool, report: &Report) -> Option<Question> {
             first: true,
             lines: plan_lines(report),
             deletes: hrefs(&report.held_deletes),
+            side: Side::of(&report.held_deletes),
         });
     }
     delete_question(report).filter(|_| manual)
@@ -521,7 +628,10 @@ fn summary(report: &Report) -> String {
             ],
         ),
         (report.cancelled_local, ["zrušen", "zrušeny", "zrušeno"]),
-        (report.conflicts, ["konflikt", "konflikty", "konfliktů"]),
+        (
+            report.conflicts.len(),
+            ["konflikt", "konflikty", "konfliktů"],
+        ),
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
@@ -754,7 +864,6 @@ impl SavePlan {
             }
             Source::Keyring(_) => {}
         }
-        let plain = record.password.is_some().then(|| self.file.clone());
         let vault = record.vault.clone();
         if let Err(error) = SyncConnections::update(&self.file, |all| all.set_caldav(record)) {
             // Klíč, na který žádný záznam neodkazuje, nesmí zůstat.
@@ -768,7 +877,6 @@ impl SavePlan {
             vault,
             unverified: None,
             fresh,
-            plain,
             written,
             left,
         })
@@ -898,6 +1006,7 @@ impl Samar {
             first: asked.first,
             lines: asked.lines,
             deletes: asked.deletes,
+            side: asked.side,
         });
     }
 
@@ -1039,7 +1148,17 @@ impl Samar {
                         format!("Úkoly: nepovedlo se ({})", report.errors.len())
                     },
                     full,
-                    detail: (!report.errors.is_empty()).then(|| report.errors.join("\n")),
+                    // Do bubliny: co se nepovedlo a co se při konfliktu zahodilo.
+                    detail: Some(
+                        report
+                            .errors
+                            .iter()
+                            .cloned()
+                            .chain(self.caldav_conflicts())
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    )
+                    .filter(|detail| !detail.is_empty()),
                     bad: !report.errors.is_empty(),
                     asks: held > 0,
                 })
@@ -1061,7 +1180,32 @@ impl Samar {
     /// Pro testy rozhraní: poslední běh skončil s tímto výsledkem.
     #[cfg(test)]
     pub(crate) fn caldav_finished(&mut self, report: Report) {
-        self.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+        self.caldav_done("10:00".to_owned(), Ok(report));
+    }
+
+    /// Zapíše výsledek běhu. Konflikty si pamatuje, dokud je nenahradí běh s dalšími.
+    fn caldav_done(&mut self, at: String, result: Result<Report, String>) {
+        if let Ok(report) = &result
+            && !report.conflicts.is_empty()
+        {
+            self.caldav.conflicts = report.conflicts.clone();
+        }
+        self.caldav.last = Some((at, result));
+    }
+
+    /// Co se při posledním konfliktu zahodilo (pro kartu vaultu a bublinu stavu): nadpis a pod
+    /// ním úkoly jmenovitě. Bez konfliktu nic.
+    pub(crate) fn caldav_conflicts(&self) -> Vec<String> {
+        let conflicts = &self.caldav.conflicts;
+        if conflicts.is_empty() || !self.module_on(modules::CALDAV) {
+            return Vec::new();
+        }
+        let mut lines = vec![format!(
+            "Poslední {}, platí novější změna:",
+            plural(conflicts.len(), "konflikt", "konflikty", "konfliktů")
+        )];
+        lines.extend(conflict_lines(conflicts));
+        lines
     }
 
     /// Pro testy rozhraní: odpověď serveru při ověření ukládaného připojení.
@@ -1074,6 +1218,14 @@ impl Samar {
     #[cfg(test)]
     pub(crate) fn caldav_status(&self) -> Option<(String, bool)> {
         self.caldav_state().map(|state| (state.label, state.bad))
+    }
+
+    /// Čeká po posledním běhu mazání na potvrzení? (Plán první synchronizace se nepočítá.)
+    pub(super) fn caldav_deletes_waiting(&self) -> bool {
+        !self.caldav.plan_waiting
+            && !self.caldav_running()
+            && self.module_on(modules::CALDAV)
+            && matches!(&self.caldav.last, Some((_, Ok(report))) if !report.held_deletes.is_empty())
     }
 
     /// Co se při posledním běhu nepovedlo (pro kartu vaultu).
@@ -1267,7 +1419,7 @@ impl Samar {
                 }
             }
             if !dry_run {
-                self.caldav.last = Some((at, result));
+                self.caldav_done(at, result);
             }
             return;
         }
@@ -1439,13 +1591,11 @@ impl Samar {
                     && self.caldav.root.as_deref().is_some_and(|root| {
                         root == stored.vault || real_vault_path(root) == stored.vault
                     });
-                let mut text = match &stored.unverified {
+                let text = match &stored.unverified {
                     Some(_) => format!("{UNVERIFIED}: server neodpovídá."),
                     None => "Kalendář připojen.".to_owned(),
                 };
-                if let Some(file) = stored.plain {
-                    text = format!("{text} Heslo je čitelně v souboru {}.", file.display());
-                }
+                // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě; dvakrát to nezazní.
                 Ok(text)
             }
             Err(Unsaved::NotCalendar) => {
@@ -1837,6 +1987,40 @@ mod tests {
             asked.lines
         );
         assert!(asked.lines[3].starts_with("Častěji je to chyba"));
+        assert_eq!(asked.lines[4], STAYS_WAITING);
+        // Oba směry: obecný nadpis i tlačítko.
+        assert_eq!(asked.side, Side::Both);
+        assert_eq!(Side::Both.confirm().0, "Potvrdit a synchronizovat");
+        // Jen zrušení v poznámkách: nic nezmizí a tlačítko nemluví o mazání.
+        let notes = delete_question(&Report {
+            held_deletes: held[7..].to_vec(),
+            ..Report::default()
+        })
+        .unwrap();
+        assert_eq!(notes.side, Side::Notes);
+        assert_eq!(Side::Notes.title(), "Potvrdit zrušení úkolů");
+        assert_eq!(Side::Notes.confirm().0, "Označit jako zrušené");
+        assert_eq!(
+            notes.lines[0],
+            "Synchronizace by najednou označila jako zrušené 1 úkol. V poznámkách zůstanou."
+        );
+        assert!(
+            !notes.lines.iter().any(|line| line.contains("zmizet")),
+            "{:?}",
+            notes.lines
+        );
+        // Jen mazání v kalendáři.
+        let calendar = delete_question(&Report {
+            held_deletes: held[..7].to_vec(),
+            ..Report::default()
+        })
+        .unwrap();
+        assert_eq!(calendar.side, Side::Calendar);
+        assert_eq!(Side::Calendar.confirm().0, "Smazat v kalendáři");
+        assert_eq!(
+            calendar.lines[0],
+            "Synchronizace by najednou smazala v kalendáři 7 úkolů."
+        );
         // Automatický běh dialog neotevírá; dotaz čeká, až ho uživatel otevře sám.
         assert_eq!(question(false, false, &report), None);
         assert_eq!(delete_question(&report), Some(asked));
@@ -1844,6 +2028,78 @@ mod tests {
         let plan = question(true, true, &report).unwrap();
         assert!(plan.first && plan.deletes.len() == 8);
         assert!(plan.lines.iter().any(|line| line.ends_with("Zavolat")));
+    }
+
+    /// Konflikt termínu úkolu `summary`; `note_won` = zůstala hodnota z poznámky.
+    fn conflict(summary: &str, note_won: bool) -> Conflict {
+        Conflict {
+            summary: summary.to_owned(),
+            field: "termín",
+            kept: "2027-02-01".to_owned(),
+            dropped: "2027-03-01".to_owned(),
+            note_won,
+        }
+    }
+
+    #[test]
+    fn a_conflict_names_the_task_and_the_dropped_value_and_stays_until_the_next_one() {
+        assert_eq!(
+            conflict_line(&conflict("Objednat revizi", true)),
+            "Objednat revizi: ponechán termín 2027-02-01 z poznámky, z kalendáře zahozen \
+             2027-03-01"
+        );
+        assert_eq!(
+            conflict_line(&conflict("Objednat revizi", false)),
+            "Objednat revizi: ponechán termín 2027-02-01 z kalendáře, z poznámky zahozen \
+             2027-03-01"
+        );
+        // Rod příčestí podle údaje; chybějící hodnota a název se řeknou neutrálně.
+        let priority = Conflict {
+            summary: " ".to_owned(),
+            field: "priorita",
+            kept: "vysoká".to_owned(),
+            dropped: String::new(),
+            note_won: true,
+        };
+        assert_eq!(
+            conflict_line(&priority),
+            "(bez názvu): ponechána priorita vysoká z poznámky, z kalendáře zahozena (prázdné)"
+        );
+        let many = vec![conflict("Úkol", true); 7];
+        let lines = conflict_lines(&many);
+        assert_eq!(lines.len(), 6);
+        assert_eq!(lines[5], "a další 2");
+
+        let _tool = secrets::tests::no_tool();
+        let (_dir, _config, mut app) = connected(0);
+        assert!(app.caldav_conflicts().is_empty());
+        app.caldav_finished(Report {
+            conflicts: vec![conflict("Objednat revizi", true), conflict("Dopis", false)],
+            ..Report::default()
+        });
+        let lines = app.caldav_conflicts();
+        assert_eq!(lines[0], "Poslední 2 konflikty, platí novější změna:");
+        assert!(lines[1].starts_with("Objednat revizi: ponechán termín") && lines.len() == 3);
+        // Stavový řádek má jen počet; jména jsou v bublině.
+        let state = app.caldav_state().unwrap();
+        assert_eq!(state.label, "Úkoly 10:00: 2 konflikty");
+        assert!(state.detail.unwrap().contains("Dopis: ponechán termín"));
+        // Další běh bez konfliktu seznam nesmaže.
+        app.caldav_finished(Report::default());
+        assert_eq!(app.caldav_conflicts(), lines);
+        let state = app.caldav_state().unwrap();
+        assert_eq!(state.label, "Úkoly 10:00: beze změn");
+        assert!(state.detail.unwrap().contains("Objednat revizi"));
+        // Běh s jiným konfliktem ho nahradí.
+        app.caldav_finished(Report {
+            conflicts: vec![conflict("Nákup", true)],
+            ..Report::default()
+        });
+        let lines = app.caldav_conflicts();
+        assert!(
+            lines.len() == 2 && lines[1].starts_with("Nákup"),
+            "{lines:?}"
+        );
     }
 
     #[test]
@@ -1867,7 +2123,7 @@ mod tests {
         let report = Report {
             deleted_remote: 1,
             cancelled_local: 2,
-            conflicts: 1,
+            conflicts: vec![conflict("Úkol", true)],
             held_deletes: vec![held; 4],
             errors: vec!["x".to_owned()],
             ..Report::default()
@@ -1922,7 +2178,7 @@ mod tests {
             added_local: 15,
             changed_local: 16,
             cancelled_local: 17,
-            conflicts: 18,
+            conflicts: vec![conflict("Úkol", true); 18],
             ..Report::default()
         };
         app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
@@ -1954,11 +2210,12 @@ mod tests {
             first,
             lines,
             deletes,
+            side,
         }) = &app.prompt
         else {
             panic!("dotaz na mazání");
         };
-        assert!(!first && deletes.len() == 4);
+        assert!(!first && deletes.len() == 4 && *side == Side::Calendar);
         assert!(
             lines[1].starts_with("Smaže se v kalendáři: Zavolat"),
             "{lines:?}"
@@ -2077,7 +2334,8 @@ mod tests {
             assert!(matches!(saved(&mut app), Err(SaveError::NoKeyring(_))));
             assert!(!file.exists(), "bez souhlasu se nic nezapíše");
             app.caldav_save(&vault, &fields, true).unwrap();
-            assert!(saved(&mut app).unwrap().contains("sync.toml"));
+            // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě, zpráva to neopakuje.
+            assert_eq!(saved(&mut app).unwrap(), "Kalendář připojen.");
             assert!(fs::read_to_string(&file).unwrap().contains("heslo"));
             assert_eq!(
                 app.caldav_connection_of(&vault).unwrap().password,
@@ -2449,14 +2707,14 @@ mod tests {
         };
         conflict("2027-02-0", "20270120");
         let report = run_with(&inbox_job, &calendar).unwrap();
-        assert_eq!(report.conflicts, 2, "{report:?}");
+        assert_eq!(report.conflicts.len(), 2, "{report:?}");
         assert_eq!(read("Plan.md").matches("📅 2027-01-20").count(), 2);
         assert_eq!(versions(), 1);
         // S vypnutou historií se neukládá nic.
         conflict("2027-03-0", "20270125");
         let report =
             run_with(&job(dir.path(), inbox_job.places.clone(), false), &calendar).unwrap();
-        assert_eq!(report.conflicts, 2, "{report:?}");
+        assert_eq!(report.conflicts.len(), 2, "{report:?}");
         assert_eq!(read("Plan.md").matches("📅 2027-01-25").count(), 2);
         assert_eq!(versions(), 1);
     }
@@ -2517,6 +2775,7 @@ mod tests {
                 first,
                 lines: vec!["plán".to_owned()],
                 deletes: held.clone(),
+                side: Side::Both,
             });
         };
         // Enter mazání nepotvrdí.
@@ -2566,6 +2825,7 @@ mod tests {
             first: true,
             lines: Vec::new(),
             deletes: Vec::new(),
+            side: Side::Both,
         });
         SyncConnections::update(&config.path().join("sync.toml"), |all| {
             all.edit_caldav(dir.path(), |c| {

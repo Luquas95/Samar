@@ -57,6 +57,20 @@ impl std::fmt::Debug for Options<'_> {
 
 /// Mazání, které čeká na potvrzení: co a kde by zmizelo.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// Název úkolu.
+    pub summary: String,
+    /// Které pole se změnilo na obou stranách (česky: „termín“, „název“…).
+    pub field: &'static str,
+    /// Hodnota, která zůstala, a hodnota, která se zahodila (prázdná = pole bez hodnoty).
+    pub kept: String,
+    pub dropped: String,
+    /// Zůstala hodnota z poznámky (`true`), nebo z kalendáře (`false`).
+    pub note_won: bool,
+}
+
+/// Mazání, které čeká na potvrzení.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldDelete {
     /// Cesta položky na serveru; tou se mazání potvrzuje ([`Options::confirmed_deletes`]).
     pub href: String,
@@ -81,7 +95,7 @@ pub struct Report {
     /// Úkoly označené jako zrušené, protože je někdo ve službě smazal.
     pub cancelled_local: usize,
     /// Pole změněná na obou stranách.
-    pub conflicts: usize,
+    pub conflicts: Vec<Conflict>,
     /// Mazání, která čekají na potvrzení.
     pub held_deletes: Vec<HeldDelete>,
     /// Co se tentokrát nepodařilo a proč.
@@ -332,44 +346,101 @@ fn match_links(links: &[Link], locals: &mut [Local]) -> Vec<Option<usize>> {
     found
 }
 
-/// Sloučí pole po jednom. Vrací výsledek, počet polí změněných na obou stranách a jestli
-/// v některém z nich prohrála místní změna.
-fn merge(base: &Item, local: &Item, remote: &Item, local_newer: bool) -> (Item, usize, bool) {
-    let mut conflicts = 0;
-    let mut local_lost = false;
-    // `true` = vzít místní hodnotu.
-    let mut pick = |remote_changed: bool, local_changed: bool, same: bool| -> bool {
-        if same || !remote_changed {
-            return true;
+/// Hodnota pole pro člověka (v hlášce o konfliktu).
+trait Shown {
+    fn shown(&self) -> String;
+}
+
+impl Shown for String {
+    fn shown(&self) -> String {
+        self.clone()
+    }
+}
+
+impl Shown for Option<String> {
+    fn shown(&self) -> String {
+        self.clone().unwrap_or_default()
+    }
+}
+
+impl Shown for Option<u8> {
+    fn shown(&self) -> String {
+        match self {
+            Some(1) => "nejvyšší",
+            Some(2) => "vysoká",
+            Some(3) => "střední",
+            Some(4) => "nízká",
+            Some(_) => "nejnižší",
+            None => "",
         }
-        if !local_changed {
-            return false;
+        .to_owned()
+    }
+}
+
+impl Shown for TaskState {
+    fn shown(&self) -> String {
+        match self {
+            TaskState::Open => "otevřený",
+            TaskState::InProgress => "rozpracovaný",
+            TaskState::Done => "hotový",
+            TaskState::Cancelled => "zrušený",
         }
-        conflicts += 1;
-        local_lost |= !local_newer;
-        local_newer
-    };
+        .to_owned()
+    }
+}
+
+/// Sloučí pole po jednom. Vrací výsledek, pole změněná na obou stranách a jestli v některém
+/// z nich prohrála místní změna.
+fn merge(
+    base: &Item,
+    local: &Item,
+    remote: &Item,
+    local_newer: bool,
+) -> (Item, Vec<Conflict>, bool) {
+    let mut conflicts = Vec::new();
     macro_rules! field {
-        ($name:ident) => {{
+        ($name:ident, $label:literal) => {{
             let remote_changed = remote.$name != base.$name;
             let local_changed = local.$name != base.$name;
-            if pick(remote_changed, local_changed, local.$name == remote.$name) {
+            if local.$name == remote.$name || !remote_changed {
                 local.$name.clone()
-            } else {
+            } else if !local_changed {
                 remote.$name.clone()
+            } else {
+                let (kept, dropped) = if local_newer {
+                    (&local.$name, &remote.$name)
+                } else {
+                    (&remote.$name, &local.$name)
+                };
+                conflicts.push(Conflict {
+                    summary: String::new(),
+                    field: $label,
+                    kept: kept.shown(),
+                    dropped: dropped.shown(),
+                    note_won: local_newer,
+                });
+                kept.clone()
             }
         }};
     }
-    let merged = Item {
-        summary: field!(summary),
-        state: field!(state),
-        due: field!(due),
-        start: field!(start),
-        scheduled: field!(scheduled),
-        done: field!(done),
-        priority: field!(priority),
-        recurrence: field!(recurrence),
+    let mut merged = Item {
+        summary: field!(summary, "název"),
+        state: field!(state, "stav"),
+        due: field!(due, "termín"),
+        start: field!(start, "začátek"),
+        scheduled: field!(scheduled, "plánované datum"),
+        done: field!(done, "datum dokončení"),
+        priority: field!(priority, "priorita"),
+        recurrence: field!(recurrence, "opakování"),
     };
+    // Datum dokončení patří jen hotovému úkolu.
+    if merged.state != TaskState::Done {
+        merged.done = None;
+    }
+    for conflict in &mut conflicts {
+        conflict.summary.clone_from(&merged.summary);
+    }
+    let local_lost = conflicts.iter().any(|c| !c.note_won);
     (merged, conflicts, local_lost)
 }
 
@@ -642,11 +713,17 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     let mut kept: Vec<Link> = Vec::new();
     // Položky smazané tímto během se nesmí vrátit do poznámek jako nové.
     let mut deleted: BTreeSet<String> = BTreeSet::new();
+    // Přírůstkový výpis řekne každou změnu jen jednou. Dokud něco z něj čeká (mazání na
+    // potvrzení, přeskočená vazba), značka se neposune a příští běh ji uvidí znovu.
+    let mut incomplete = hold;
     let links = std::mem::take(&mut state.links);
     for (link, plan) in links.into_iter().zip(plans) {
         let dry = options.dry_run;
         match plan {
-            Plan::Skip => kept.push(link),
+            Plan::Skip => {
+                incomplete = true;
+                kept.push(link);
+            }
             Plan::Forget => {}
             Plan::DeleteRemote | Plan::CancelLocal(_)
                 if hold && unconfirmed.contains(&link.href) =>
@@ -768,7 +845,7 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
                 };
                 let (merged, conflicts, local_lost) =
                     merge(&link.base, &local.item, &remote_item, local_newer);
-                run.report.conflicts += conflicts;
+                run.report.conflicts.extend(conflicts);
                 let to_local = merged != local.item;
                 let to_remote = merged != remote_item;
                 if !to_local && !to_remote {
@@ -942,7 +1019,7 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     if !options.dry_run {
         state.links = kept;
         // Značka se posune jen po běhu bez chyb, aby se nic nepřeskočilo.
-        if run.report.errors.is_empty() {
+        if run.report.errors.is_empty() && !incomplete {
             state.token = changes.token;
         }
         save(root, &state)?;
@@ -967,11 +1044,14 @@ mod tests {
     use super::super::client::{Changes, Fetched, Listed};
     use super::*;
 
-    /// Kolekce v paměti: cesta → (verze, obsah).
+    /// Kolekce v paměti: cesta → (verze, obsah). Verze je společné počitadlo změn, takže
+    /// značka z výpisu říká, co se změnilo od ní, a změna se ohlásí jen jednou.
     #[derive(Default)]
     struct Fake {
         name: String,
         items: RefCell<BTreeMap<String, (u32, String)>>,
+        removed: RefCell<Vec<(u32, String)>>,
+        clock: RefCell<u32>,
         puts: RefCell<usize>,
         deletes: RefCell<usize>,
     }
@@ -982,6 +1062,12 @@ mod tests {
                 name: "https://server.example/ukoly/".to_owned(),
                 ..Self::default()
             }
+        }
+
+        fn tick(&self) -> u32 {
+            let mut clock = self.clock.borrow_mut();
+            *clock += 1;
+            *clock
         }
 
         fn hrefs(&self) -> Vec<String> {
@@ -1001,18 +1087,27 @@ mod tests {
 
         /// Změna položky jiným klientem.
         fn edit(&self, href: &str, change: impl FnOnce(&mut Todo)) {
+            let version = self.tick();
             let mut items = self.items.borrow_mut();
             let entry = items.get_mut(href).unwrap();
             let mut todo = Todo::parse(&entry.1).unwrap();
             change(&mut todo);
-            *entry = (entry.0 + 1, todo.render());
+            *entry = (version, todo.render());
         }
 
         fn add(&self, name: &str, body: &str) {
             let data = format!("BEGIN:VCALENDAR\nBEGIN:VTODO\n{body}\nEND:VTODO\nEND:VCALENDAR\n");
+            let version = self.tick();
             self.items
                 .borrow_mut()
-                .insert(format!("/ukoly/{name}.ics"), (1, data));
+                .insert(format!("/ukoly/{name}.ics"), (version, data));
+        }
+
+        /// Smazání položky jiným klientem.
+        fn remove(&self, href: &str) {
+            let version = self.tick();
+            self.items.borrow_mut().remove(href);
+            self.removed.borrow_mut().push((version, href.to_owned()));
         }
     }
 
@@ -1021,20 +1116,29 @@ mod tests {
             self.name.clone()
         }
 
-        fn changes(&self, _token: Option<&str>) -> Result<Changes, String> {
+        fn changes(&self, token: Option<&str>) -> Result<Changes, String> {
+            let since: Option<u32> = token.and_then(|t| t.parse().ok());
+            let after = since.unwrap_or(0);
             Ok(Changes {
-                token: Some("t".to_owned()),
+                token: Some(self.clock.borrow().to_string()),
                 changed: self
                     .items
                     .borrow()
                     .iter()
+                    .filter(|(_, (version, _))| *version > after)
                     .map(|(href, (version, _))| Listed {
                         href: href.clone(),
                         etag: format!("v{version}"),
                     })
                     .collect(),
-                removed: Vec::new(),
-                full: true,
+                removed: self
+                    .removed
+                    .borrow()
+                    .iter()
+                    .filter(|(version, _)| since.is_some() && *version > after)
+                    .map(|(_, href)| href.clone())
+                    .collect(),
+                full: since.is_none(),
             })
         }
 
@@ -1058,8 +1162,7 @@ mod tests {
         }
 
         fn put(&self, href: &str, data: &str, condition: Condition<'_>) -> Result<Outcome, String> {
-            let mut items = self.items.borrow_mut();
-            let current = items.get(href).map(|(v, _)| format!("v{v}"));
+            let current = self.items.borrow().get(href).map(|(v, _)| format!("v{v}"));
             let allowed = match condition {
                 Condition::New => current.is_none(),
                 Condition::Unchanged(etag) => current.as_deref() == Some(etag),
@@ -1067,18 +1170,20 @@ mod tests {
             if !allowed {
                 return Ok(Outcome::Conflict);
             }
-            let version = items.get(href).map_or(1, |(v, _)| v + 1);
-            items.insert(href.to_owned(), (version, data.to_owned()));
+            let version = self.tick();
+            self.items
+                .borrow_mut()
+                .insert(href.to_owned(), (version, data.to_owned()));
             *self.puts.borrow_mut() += 1;
             Ok(Outcome::Done(Some(format!("v{version}"))))
         }
 
         fn delete(&self, href: &str, etag: &str) -> Result<Outcome, String> {
-            let mut items = self.items.borrow_mut();
-            match items.get(href) {
-                Some((version, _)) if format!("v{version}") != etag => Ok(Outcome::Conflict),
+            let current = self.items.borrow().get(href).map(|(v, _)| format!("v{v}"));
+            match current {
+                Some(current) if current != etag => Ok(Outcome::Conflict),
                 _ => {
-                    items.remove(href);
+                    self.remove(href);
                     *self.deletes.borrow_mut() += 1;
                     Ok(Outcome::Done(None))
                 }
@@ -1217,7 +1322,7 @@ mod tests {
         calendar.edit(&href, |todo| todo.set("PRIORITY", "", "1"));
         vault.write("Plan.md", "- [ ] N\u{e1}kup 📅 2027-01-08\n");
         let report = vault.sync(&calendar);
-        assert_eq!(report.conflicts, 0);
+        assert!(report.conflicts.is_empty());
         assert_eq!(vault.read("Plan.md"), "- [ ] N\u{e1}kup 🔺 📅 2027-01-08\n");
         assert_eq!(calendar.only().get("DUE").unwrap().value, "20270108");
         assert!(vault.kept.borrow().is_empty());
@@ -1240,7 +1345,14 @@ mod tests {
             });
             vault.write("Plan.md", "- [ ] N\u{e1}kup 📅 2027-01-08\n");
             let report = vault.sync(&calendar);
-            assert_eq!(report.conflicts, 1, "{modified}");
+            assert_eq!(report.conflicts.len(), 1, "{modified}");
+            let conflict = &report.conflicts[0];
+            assert_eq!(
+                (conflict.summary.as_str(), conflict.field),
+                ("N\u{e1}kup", "term\u{ed}n")
+            );
+            assert_eq!(conflict.kept, expected);
+            assert_eq!(conflict.note_won, expected == "2027-01-08");
             assert_eq!(
                 vault.read("Plan.md"),
                 format!("- [ ] N\u{e1}kup 📅 {expected}\n")
@@ -1269,7 +1381,7 @@ mod tests {
             .into_iter()
             .find(|h| calendar.items.borrow()[h].1.contains("SUMMARY:N"))
             .unwrap();
-        calendar.items.borrow_mut().remove(&gone);
+        calendar.remove(&gone);
         let report = vault.sync(&calendar);
         assert_eq!(report.cancelled_local, 1);
         assert_eq!(
@@ -1545,5 +1657,33 @@ mod tests {
         assert_eq!(vault.read("Plan.md"), note);
         assert!(vault.sync(&calendar).is_quiet());
         assert_eq!(calendar.hrefs().len(), 3);
+    }
+
+    #[test]
+    fn deletions_in_the_service_keep_waiting_until_they_are_confirmed() {
+        let lines: String = (1..=6)
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        for href in calendar.hrefs().into_iter().take(5) {
+            calendar.remove(&href);
+        }
+        // Přírůstkový výpis ohlásí smazání jen jednou; čekání na potvrzení ho nesmí ztratit.
+        let first = vault.sync(&calendar);
+        assert_eq!(first.held_deletes.len(), 5);
+        assert!(first.held_deletes.iter().all(|held| held.local));
+        let again = vault.sync(&calendar);
+        assert_eq!(again.held_deletes, first.held_deletes);
+        assert_eq!(vault.read("Plan.md"), lines);
+        // Změna čekajícího úkolu v poznámce ho místo zrušení nahraje znovu.
+        let confirmed: Vec<String> = first.held_deletes.iter().map(|h| h.href.clone()).collect();
+        let report = vault.sync_with(&calendar, &confirmed, false);
+        assert_eq!(report.cancelled_local, 5);
+        assert!(report.held_deletes.is_empty());
+        assert_eq!(vault.read("Plan.md").matches("- [-] ").count(), 5);
+        assert!(vault.sync(&calendar).is_quiet());
+        assert_eq!(calendar.hrefs().len(), 1);
     }
 }

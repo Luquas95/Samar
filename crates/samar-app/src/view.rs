@@ -580,11 +580,12 @@ impl Samar {
                 first,
                 lines,
                 deletes,
+                side,
             } => {
                 let title = if *first {
                     "Plán první synchronizace úkolů s tímto kalendářem"
                 } else {
-                    "Potvrdit mazání úkolů při synchronizaci"
+                    side.title()
                 };
                 body = body.push(self.label(title, colors.fg));
                 for line in lines {
@@ -597,10 +598,7 @@ impl Samar {
                         "Provést synchronizaci úkolů podle plánu",
                     )
                 } else {
-                    (
-                        "Smazat a synchronizovat",
-                        "Provést synchronizaci úkolů i s uvedeným mazáním",
-                    )
+                    side.confirm()
                 };
                 let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
                 body = body.push(self.confirm_buttons(confirm, !deletes.is_empty()));
