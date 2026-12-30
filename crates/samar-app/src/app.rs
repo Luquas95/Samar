@@ -2,9 +2,11 @@
 //! s měnitelnou šířkou, téma z `theme.toml` s živým přenačtením a otevřený vault
 //! s automatickým ukládáním. Vykreslení je ve `view.rs`.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
@@ -44,6 +46,7 @@ pub(crate) mod focus_ring;
 mod format;
 mod gpu;
 mod graph;
+mod held;
 mod hidden_text;
 mod home;
 mod home_view;
@@ -757,6 +760,8 @@ pub(crate) struct Samar {
     pub(crate) panel_cursor: Option<usize>,
     /// Je otevřený rozbalovací seznam v dialogu (mimo Nastavení)? Zvýšení `form_epoch` ho zavře.
     form_menu: bool,
+    /// Klávesy, které jsou dole.
+    held: Rc<RefCell<held::Held>>,
     form_epoch: usize,
     /// Má klávesnici pruh konfliktu s diskem (Shift+F6)?
     conflict_focus: bool,
@@ -946,6 +951,7 @@ impl Samar {
             conflict_focus: false,
             prompt_focus: None,
             form_menu: false,
+            held: Rc::default(),
             form_epoch: 0,
             panel_cursor: None,
             overlay: None,
@@ -1033,6 +1039,19 @@ impl Samar {
         style::iced_theme(&self.theme)
     }
 
+    /// Které stisky kláves se posílají do `update`.
+    fn key_filter(&self) -> keys::KeyFilter {
+        let recording = self
+            .settings
+            .as_ref()
+            .is_some_and(|w| w.recording.is_some());
+        match &self.workspace {
+            _ if recording => keys::recorded_key,
+            Some(_) => keys::vault_key,
+            None => keys::welcome_key,
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::CloseRequested),
@@ -1051,75 +1070,9 @@ impl Samar {
                 watch_vault,
             ));
         }
+        // Klávesnici hlídá kořen okna ([`held`]).
         if self.workspace.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Message::PointerReleased),
-                // Dotyk: zvednutý prst dokončí klepnutí nebo tažení jako uvolněné tlačítko (#116).
-                iced::Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
-                    Some(Message::TouchStarted(position, Instant::now()))
-                }
-                iced::Event::Touch(iced::touch::Event::FingerLifted { position, .. }) => {
-                    Some(Message::TouchEnded(position, Instant::now()))
-                }
-                iced::Event::Touch(iced::touch::Event::FingerLost { .. }) => {
-                    Some(Message::PointerReleased)
-                }
-                iced::Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
-                iced::Event::Window(window::Event::Moved(position)) => {
-                    Some(Message::WindowMoved(position))
-                }
-                // Puštění do editoru obstará editor sám (zachytí ho).
-                iced::Event::Window(window::Event::FileDropped(path))
-                    if status == iced::event::Status::Ignored =>
-                {
-                    Some(Message::FileDropped(path))
-                }
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
-                    keys::mouse_button(button)
-                }
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key,
-                    modified_key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) if keys::is_candidate(&key, modifiers) => Some(Message::KeyPressed {
-                    key: keys::shortcut_key(&key, &modified_key, &physical_key, modifiers),
-                    modifiers,
-                    // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
-                    handled: status == iced::event::Status::Captured,
-                }),
-                // Psaní, které nikdo nevzal (klávesnici má strom), dokončí editor.
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    text: Some(text),
-                    ..
-                }) if status == iced::event::Status::Ignored
-                    && !text.is_empty()
-                    && !text.chars().any(char::is_control) =>
-                {
-                    Some(Message::Typed(text.to_string()))
-                }
-                _ => None,
-            }));
-        }
-        // Uvítací obrazovka se ovládá klávesnicí (UX-02).
-        if self.workspace.is_none() {
-            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) => Some(Message::KeyPressed {
-                    // Číslice vybírají akci i na české klávesnici, kde je horní řada `+ ě š`.
-                    key: keys::digit_key(&key, &physical_key),
-                    modifiers,
-                    handled: status == iced::event::Status::Captured,
-                }),
-                _ => None,
-            }));
+            subscriptions.push(iced::event::listen_with(keys::window_event));
         }
         // Tiká i při konfliktu (automatické ukládání stojí), aby se neuložený text průběžně
         // zapisoval do záchranné kopie (#222).
@@ -1173,6 +1126,16 @@ impl Samar {
         let tabs_before = self.tab_lists();
         let focus_before = self.editor.focus_epoch();
         let dialog_before = self.dialog_kind();
+        let recording = |app: &Self| app.settings.as_ref().and_then(|window| window.recording);
+        let recording_before = recording(self);
+        let settings_before = self.settings.is_some();
+        let palette_before = self.overlay.is_some();
+        let picked = matches!(message, Message::OverlayAccept);
+        // Vyřízený dotaz se počítá, i když za ním hned přišel další stejný.
+        let answered = matches!(
+            message,
+            Message::PromptSubmit | Message::PromptCancel | Message::PromptRetry
+        );
         let task = self.update_message(message);
         if self.prompt.is_none() {
             self.prompt_error = None;
@@ -1224,6 +1187,14 @@ impl Samar {
         }
         // Jiný dotaz začíná bez fokusu, nebo s tím, který v něm prvek opravdu má.
         let dialog = self.dialog_kind();
+        // Podržená klávesa patří tomu, co právě skončilo, ne tomu, co je pod ním.
+        if (recording_before.is_some() && recording(self).is_none())
+            || (settings_before && self.settings.is_none())
+            || (palette_before && (picked || self.overlay.is_none()))
+            || (dialog_before.is_some() && (answered || dialog != dialog_before))
+        {
+            self.held.borrow_mut().wait();
+        }
         if dialog != dialog_before {
             self.prompt_focus = None;
             if dialog.is_some() {
@@ -2585,6 +2556,11 @@ impl Samar {
     }
 
     fn view(&self) -> Element<'_, Message> {
+        let screen = self.inset_view();
+        held::Keyboard::new(screen, Rc::clone(&self.held), self.key_filter()).into()
+    }
+
+    fn inset_view(&self) -> Element<'_, Message> {
         let screen = self.screen_view();
         if self.mobile.insets == iced::Padding::ZERO {
             return screen;

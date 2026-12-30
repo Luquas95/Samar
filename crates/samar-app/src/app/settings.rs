@@ -1612,9 +1612,11 @@ impl Samar {
         // Pohyb fokusu okno nemění a rozepsaná pole neukládá.
         let message = match (message, &mut self.settings) {
             (SettingsMessage::RingPressed(id, pressed), Some(window)) => {
+                // Klik jinam (na jiný prvek nebo mimo zkratku) nahrávání zkratky ukončí.
+                window
+                    .recording
+                    .take_if(|action| (field_id(action) == id) != pressed);
                 if pressed {
-                    // Klik jinam nahrávání zkratky ukončí.
-                    window.recording.take_if(|action| field_id(action) != id);
                     window.ring.at = Some(id);
                     window.ring.quiet = true;
                 } else if window.ring.at.as_ref() == Some(&id) {
@@ -1934,12 +1936,6 @@ impl Samar {
     /// Nahraná zkratka akce: uloží ji, nebo se zeptá, má-li ji už jiný příkaz. Prázdná akci
     /// odpojí.
     fn assign_shortcut(&mut self, action: &'static str, shortcut: String) {
-        if let Some(reason) = Shortcut::parse(&shortcut).and_then(|s| keys::reserved_reason(&s)) {
-            if let Some(window) = &mut self.settings {
-                window.errors.insert(action, format!("{reason}."));
-            }
-            return;
-        }
         let others = self.shortcut_owners(action, &shortcut);
         let same = self.effective_shortcuts().0.get(action) == Some(&shortcut);
         let Some(window) = &mut self.settings else {
@@ -2700,8 +2696,8 @@ impl Samar {
 
     /// Stisk při nahrávání zkratky (UX-06): Esc nahrávání zruší, Backspace nebo Delete akci
     /// odpojí, jiná klávesa s Ctrl nebo Alt a funkční klávesa se uloží. Samotné modifikátory
-    /// čekají dál; klávesy, kterými se píše a ovládá okno (písmena, Enter, Tab, šipky), taky,
-    /// ale řeknou proč.
+    /// čekají dál; klávesy, kterými se píše a ovládá okno (písmena, Enter, Tab, šipky),
+    /// a vyhrazené zkratky taky, ale řeknou proč.
     /// `false` = nic se nenahrává, stisk patří dál.
     pub(super) fn record_key(
         &mut self,
@@ -2726,6 +2722,10 @@ impl Samar {
                 Some(shortcut)
                     if shortcut.ctrl || shortcut.alt || keys::is_function_key(&shortcut.key) =>
                 {
+                    if let Some(reason) = keys::reserved_reason(&shortcut) {
+                        window.key_hint = Some(format!("{reason}."));
+                        return true;
+                    }
                     shortcut.to_string()
                 }
                 Some(shortcut) => {

@@ -2,9 +2,13 @@
 //! na zprávy. Uživatel je přepisuje v `[keys]` v `config.toml` (viz `samar_core::Keymap`).
 //! Escape a šipky nahoru a dolů v okně (switcher, paleta) pevné zůstávají.
 
+use std::time::Instant;
+
+use iced::event::Status;
 use iced::keyboard::key::Named;
-use iced::keyboard::{Key, Modifiers};
-use iced::mouse::Button;
+use iced::keyboard::{self, Key, Modifiers};
+use iced::mouse::{self, Button};
+use iced::{Event, touch, window};
 use samar_core::{DocumentKind, Shortcut};
 use samar_md::Wrap;
 
@@ -394,7 +398,7 @@ pub(crate) fn message(action: &str) -> Option<Message> {
 pub(crate) fn shortcut_key(
     key: &Key,
     modified_key: &Key,
-    physical: &iced::keyboard::key::Physical,
+    physical: &keyboard::key::Physical,
     modifiers: Modifiers,
 ) -> Key {
     use iced::keyboard::key::{Code, Physical};
@@ -417,7 +421,7 @@ pub(crate) fn shortcut_key(
 /// Klávesa horní číselné řady jako číslice podle fyzické polohy (na české klávesnici dává bez
 /// Shiftu `+ ě š č …`); ostatní klávesy beze změny. Numerický blok se zapnutým Num Lockem
 /// číslici hlásí sám.
-pub(crate) fn digit_key(key: &Key, physical: &iced::keyboard::key::Physical) -> Key {
+pub(crate) fn digit_key(key: &Key, physical: &keyboard::key::Physical) -> Key {
     use iced::keyboard::key::{Code, Physical};
     let Physical::Code(code) = physical else {
         return key.clone();
@@ -579,6 +583,90 @@ pub(crate) fn tip_of(keymap: &samar_core::Keymap, entry: &samar_core::tips::Tip)
 /// k tomu Escape, šipky a funkční klávesy.
 pub(crate) fn is_candidate(key: &Key, modifiers: Modifiers) -> bool {
     modifiers.command() || modifiers.alt() || matches!(key, Key::Named(_))
+}
+
+/// Události myši, dotyku a okna, které zajímají aplikaci s otevřeným vaultem.
+pub(super) fn window_event(event: Event, status: Status, _window: window::Id) -> Option<Message> {
+    match event {
+        Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) => Some(Message::PointerReleased),
+        // Dotyk: zvednutý prst dokončí klepnutí nebo tažení jako uvolněné tlačítko (#116).
+        Event::Touch(touch::Event::FingerPressed { position, .. }) => {
+            Some(Message::TouchStarted(position, Instant::now()))
+        }
+        Event::Touch(touch::Event::FingerLifted { position, .. }) => {
+            Some(Message::TouchEnded(position, Instant::now()))
+        }
+        Event::Touch(touch::Event::FingerLost { .. }) => Some(Message::PointerReleased),
+        Event::Window(window::Event::Unfocused) => Some(Message::FocusLost),
+        Event::Window(window::Event::Moved(position)) => Some(Message::WindowMoved(position)),
+        // Puštění do editoru obstará editor sám (zachytí ho).
+        Event::Window(window::Event::FileDropped(path)) if status == Status::Ignored => {
+            Some(Message::FileDropped(path))
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(button)) => mouse_button(button),
+        _ => None,
+    }
+}
+
+/// Převod události klávesnice a toho, jestli ji už vzal některý prvek, na zprávu.
+pub(super) type KeyFilter = fn(&keyboard::Event, Status) -> Option<Message>;
+
+/// Klávesnice s otevřeným vaultem.
+pub(super) fn vault_key(event: &keyboard::Event, status: Status) -> Option<Message> {
+    match event {
+        keyboard::Event::KeyPressed { key, modifiers, .. } if is_candidate(key, *modifiers) => {
+            recorded_key(event, status)
+        }
+        // Psaní, které nikdo nevzal (klávesnici má strom), dokončí editor.
+        keyboard::Event::KeyPressed {
+            text: Some(text), ..
+        } if status == Status::Ignored
+            && !text.is_empty()
+            && !text.chars().any(char::is_control) =>
+        {
+            Some(Message::Typed(text.to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Uvítací obrazovka se ovládá klávesnicí (UX-02).
+pub(super) fn welcome_key(event: &keyboard::Event, status: Status) -> Option<Message> {
+    match event {
+        keyboard::Event::KeyPressed {
+            key,
+            physical_key,
+            modifiers,
+            ..
+        } => Some(Message::KeyPressed {
+            // Číslice vybírají akci i na české klávesnici, kde je horní řada `+ ě š`.
+            key: digit_key(key, physical_key),
+            modifiers: *modifiers,
+            handled: status == Status::Captured,
+        }),
+        _ => None,
+    }
+}
+
+/// Stisk jako možná zkratka. Nahrávání zkratky dostane takhle každou klávesu, i písmeno, aby
+/// mohlo poradit.
+pub(super) fn recorded_key(event: &keyboard::Event, status: Status) -> Option<Message> {
+    let keyboard::Event::KeyPressed {
+        key,
+        modified_key,
+        physical_key,
+        modifiers,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    Some(Message::KeyPressed {
+        key: shortcut_key(key, modified_key, physical_key, *modifiers),
+        modifiers: *modifiers,
+        // Zkratky nepřebíjejí to, co už zpracoval editor nebo textové pole.
+        handled: status == Status::Captured,
+    })
 }
 
 /// Postranní tlačítka myši (button8 a button9) procházejí historii.

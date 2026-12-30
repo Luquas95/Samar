@@ -6,9 +6,11 @@ use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
 use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::{self, Operation, Widget};
-use iced::advanced::{Clipboard, Shell};
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::widget::{TextInput, text_input};
-use iced::{Color, Element, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, mouse};
+use iced::{
+    Color, Element, Event, Font, Length, Padding, Pixels, Point, Rectangle, Size, Vector, mouse,
+};
 
 use super::Message;
 
@@ -80,6 +82,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
 
     fn size(&self) -> Size<Length> {
         self.field.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.field.as_widget().size_hint()
     }
 
     fn layout(
@@ -191,6 +197,23 @@ impl Widget<Message, iced::Theme, iced::Renderer> for UnitField<'_> {
             self.color,
             *viewport,
         );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        self.field.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

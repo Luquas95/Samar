@@ -1117,7 +1117,7 @@ impl Samar {
         let edge = ((line_height - size * 1.3) / 2.0).max(0.0);
         let mut info = column![name.wrap(), self.option_description(setting.description)]
             .spacing(3)
-            .padding([edge, 0.0]);
+            .padding(iced::Padding::ZERO.top(edge));
         let saving = self.option_saving(key);
         if let Some(saving) = saving {
             info = info.push(self.small(saving.to_owned(), c.muted));
@@ -1183,17 +1183,20 @@ impl Samar {
                 tip,
             )
         });
-        if !secret {
+        let origin = (!secret).then(|| {
             let shared = *scope == Scope::Global || modules::global_only(key);
-            let origin = origin(state.own, state.inherited, shared);
-            info = info.push(self.origin_line(origin, reset_link));
-        }
+            self.origin_line(origin(state.own, state.inherited, shared), reset_link)
+        });
+        // Původ hodnoty má celou šířku karty: vedle širokého prvku (barvy) by se odkaz zalomil
+        // a řádek po změně poskočil.
+        let bottom = iced::Padding::ZERO.bottom(edge);
         let line: Element<'a, Message> = if side_by_side {
-            row![info.width(Length::Fill)]
-                .push(control)
-                .spacing(16)
+            let line = row![info.width(Length::Fill)].push(control).spacing(16);
+            container(column![line].push(origin).spacing(3))
+                .padding(bottom)
                 .into()
         } else {
+            let info = container(info.push(origin)).padding(bottom);
             column![info, control].spacing(8).into()
         };
         let mut item = column![line].spacing(6);

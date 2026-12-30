@@ -676,6 +676,23 @@ fn escape_closes_a_list_then_clears_the_search_then_closes_settings() {
     assert!(app.settings.is_none());
 }
 
+/// Fyzická klávesa pro test; stačí, že se různé klávesy liší.
+fn physical(key: &iced::keyboard::Key) -> iced::keyboard::key::Physical {
+    use iced::keyboard::Key;
+    use iced::keyboard::key::{Code, NativeCode, Physical};
+    match key {
+        Key::Named(Named::Control) => Physical::Code(Code::ControlLeft),
+        Key::Named(Named::Shift) => Physical::Code(Code::ShiftLeft),
+        Key::Named(Named::Enter) => Physical::Code(Code::Enter),
+        Key::Named(Named::Escape) => Physical::Code(Code::Escape),
+        Key::Character(text) => {
+            let code = text.chars().next().map_or(0, u32::from);
+            Physical::Unidentified(NativeCode::Xkb(code))
+        }
+        _ => Physical::Unidentified(NativeCode::Unidentified),
+    }
+}
+
 /// Okno, které si mezi překresleními pamatuje stav prvků (posun, otevřený seznam) jako skutečné.
 struct Live {
     cache: Option<iced_test::runtime::user_interface::Cache>,
@@ -713,7 +730,11 @@ impl Live {
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
-        let events: Vec<iced::Event> = iced_test::simulator::click().collect();
+        // Ukazatel na místo nejdřív přijede: položku nabídky vybírá až najetí.
+        let moved = iced::mouse::Event::CursorMoved { position: at };
+        let events: Vec<iced::Event> = std::iter::once(iced::Event::Mouse(moved))
+            .chain(iced_test::simulator::click())
+            .collect();
         let _ = ui.update(
             &events,
             iced::mouse::Cursor::Available(at),
@@ -762,22 +783,51 @@ impl Live {
         }
     }
 
-    /// Stisk klávesy: nejdřív ho dostanou prvky, pak okno přes předplatné.
+    /// Ťuknutí na klávesu: stisk a uvolnění.
     fn key(&mut self, app: &mut Samar, key: iced::keyboard::Key, modifiers: Modifiers) {
-        use iced::keyboard::key::{NativeCode, Physical};
+        self.press(app, key.clone(), modifiers, false);
+        self.release(app, key, modifiers);
+    }
+
+    /// Stisk klávesy, která zůstane dole; s `repeat` ho opakuje systém. Zprávy z prvků i z kořene
+    /// okna zpracuje aplikace.
+    fn press(
+        &mut self,
+        app: &mut Samar,
+        key: iced::keyboard::Key,
+        modifiers: Modifiers,
+        repeat: bool,
+    ) {
         let text = match &key {
             iced::keyboard::Key::Character(text) if !modifiers.command() => Some(text.clone()),
+            iced::keyboard::Key::Named(Named::Enter) if repeat => Some("\r".into()),
             _ => None,
         };
-        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+        let event = iced::keyboard::Event::KeyPressed {
             key: key.clone(),
             modified_key: key.clone(),
-            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            physical_key: physical(&key),
             location: iced::keyboard::Location::Standard,
             modifiers,
             text,
-            repeat: false,
-        });
+            repeat,
+        };
+        self.keyboard(app, event);
+    }
+
+    fn release(&mut self, app: &mut Samar, key: iced::keyboard::Key, modifiers: Modifiers) {
+        let event = iced::keyboard::Event::KeyReleased {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: physical(&key),
+            location: iced::keyboard::Location::Standard,
+            modifiers,
+        };
+        self.keyboard(app, event);
+    }
+
+    /// Událost klávesnice stejnou cestou jako v okně.
+    fn keyboard(&mut self, app: &mut Samar, event: iced::keyboard::Event) {
         let mut messages: Vec<Message> = Vec::new();
         let mut ui = iced_test::runtime::UserInterface::build(
             app.view(),
@@ -785,8 +835,8 @@ impl Live {
             self.cache.take().unwrap_or_default(),
             &mut self.renderer,
         );
-        let (_, statuses) = ui.update(
-            &[event],
+        let _ = ui.update(
+            &[iced::Event::Keyboard(event)],
             iced::mouse::Cursor::Unavailable,
             &mut self.renderer,
             &mut iced_test::core::clipboard::Null,
@@ -796,24 +846,6 @@ impl Live {
         for message in messages {
             self.send(app, message);
         }
-        let handled = statuses.contains(&iced::event::Status::Captured);
-        // Prosté psaní posílá okno jen tehdy, když ho nevzal žádný prvek.
-        if let iced::keyboard::Key::Character(text) = &key
-            && !super::keys::is_candidate(&key, modifiers)
-        {
-            if !handled {
-                self.send(app, Message::Typed(text.to_string()));
-            }
-            return;
-        }
-        self.send(
-            app,
-            Message::KeyPressed {
-                key,
-                modifiers,
-                handled,
-            },
-        );
     }
 
     fn named(&mut self, app: &mut Samar, key: Named) {
@@ -847,6 +879,52 @@ impl Live {
             }
         }
         self.cache = Some(ui.into_cache());
+    }
+
+    /// Vykreslené okno, čtyři bajty na bod.
+    fn shot(&mut self, app: &Samar) -> Vec<u8> {
+        use iced_test::core::renderer::Headless;
+        let theme = app.theme();
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            self.size,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        // Překryvná vrstva se rozloží při zpracování události překreslení.
+        let redraw = iced::window::Event::RedrawRequested(Instant::now());
+        let _ = ui.update(
+            &[iced::Event::Window(redraw)],
+            iced::mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut Vec::new(),
+        );
+        let style = iced::advanced::renderer::Style {
+            text_color: iced::Color::WHITE,
+        };
+        let cursor = iced::mouse::Cursor::Unavailable;
+        ui.draw(&mut self.renderer, &theme, &style, cursor);
+        self.cache = Some(ui.into_cache());
+        let size = Size::new(self.size.width as u32, self.size.height as u32);
+        self.renderer.screenshot(size, 1.0, iced::Color::BLACK)
+    }
+
+    /// Dolní okraj nabídky (i se stínem) vykreslené pod výběrem `select`: kam až se pod ním okno liší od
+    /// `closed` (snímek se zavřenou nabídkou). `None` = nabídka tam není.
+    fn menu_bottom(&mut self, app: &Samar, select: iced::Rectangle, closed: &[u8]) -> Option<f32> {
+        let open = self.shot(app);
+        let width = self.size.width as usize;
+        let columns = select.x as usize + 4..(select.x + select.width) as usize - 4;
+        let rows = (select.y + select.height) as usize + 8..self.size.height as usize;
+        rows.rev()
+            .find(|y| {
+                columns.clone().any(|x| {
+                    let at = (y * width + x) * 4;
+                    open[at..at + 4] != closed[at..at + 4]
+                })
+            })
+            .map(|y| y as f32)
     }
 
     /// Poloha textu v okně po posunu; `None` = text není vidět.
@@ -3818,8 +3896,11 @@ fn tab_saves_a_property_and_walks_around_the_panel() {
     let mut live = Live::new();
     click_property(&mut live, app, "stav", 32.0);
     type_text(&mut live, app, "y");
+    let kind = |key| Some(super::focus_ring::stop_id("kind", key));
     live.named(app, Named::Tab);
     assert!(note_text(app).contains("stav: xy\n"), "{}", note_text(app));
+    assert_eq!(focused(&mut live, app), [kind("stav")]);
+    live.named(app, Named::Tab);
     assert_eq!(focused(&mut live, app), [Some(property_id("termin"))]);
     let back = |live: &mut Live, app: &mut Samar| {
         live.key(
@@ -3828,6 +3909,8 @@ fn tab_saves_a_property_and_walks_around_the_panel() {
             Modifiers::SHIFT,
         );
     };
+    back(&mut live, app);
+    assert_eq!(focused(&mut live, app), [kind("stav")]);
     back(&mut live, app);
     assert_eq!(focused(&mut live, app), [Some(property_id("stav"))]);
     // Zpět z první vlastnosti na konec kruhu (pole nové vlastnosti) a Tab zase na začátek.
@@ -4253,10 +4336,12 @@ fn record(app: &mut Samar, action: &'static str, key: &str, modifiers: Modifiers
 fn editing_shortcuts_cannot_be_taken() {
     let (dir, mut app) = settings_in("general");
     record(&mut app, "find", "c", Modifiers::CTRL);
+    let window = app.settings.as_ref().unwrap();
     assert_eq!(
-        error_at(&app, "find").as_deref(),
+        window.key_hint.as_deref(),
         Some("Ctrl+C kopíruje text a nejde přiřadit.")
     );
+    assert_eq!(window.recording, Some("find"), "čeká na jinou zkratku");
     assert!(app.settings.as_ref().unwrap().key_clash.is_none());
     assert!(!dir.path().join(".samar/config.toml").exists() || !config_of(&dir).contains("find"));
 
@@ -4301,6 +4386,232 @@ fn recording_a_shortcut_advises_and_names_the_consequence() {
         (&*shortcuts["new-note"], &*shortcuts["find"]),
         ("Ctrl+N", "")
     );
+}
+
+#[test]
+fn a_refused_shortcut_keeps_recording_and_runs_no_command() {
+    use super::settings::field_id;
+    let (_dir, mut app) = settings_in("keys");
+    let app = &mut app;
+    let mut live = Live::new();
+    let recording = |app: &Samar| app.settings.as_ref().unwrap().recording;
+    let filter = SettingsMessage::KeyFilter("Nová poznámka".to_owned());
+    let _ = app.update(Message::Settings(filter));
+    let field = bounds_of(&mut live, app, field_id("new-note")).expect("zkratka");
+    let combo = |key: &str| iced::keyboard::Key::Character(key.into());
+    live.click(app, field.center());
+    assert_eq!(recording(app), Some("new-note"));
+    // Samotný modifikátor čeká mlčky, písmeno a vyhrazená zkratka řeknou proč.
+    live.key(
+        app,
+        iced::keyboard::Key::Named(Named::Control),
+        Modifiers::CTRL,
+    );
+    assert!(app.settings.as_ref().unwrap().key_hint.is_none());
+    type_text(&mut live, app, "g");
+    assert!(live.visible(app, "G: Přidej Ctrl nebo Alt").is_some());
+    live.key(app, combo("c"), Modifiers::CTRL);
+    let reserved = "Ctrl+C kopíruje text a nejde přiřadit.";
+    assert!(live.visible(app, reserved).is_some());
+    live.named(app, Named::Tab);
+    live.named(app, Named::Enter);
+    assert_eq!(recording(app), Some("new-note"));
+    // Ctrl+N po odmítnutí patří nahrávání (a je to dosavadní zkratka), ne nové poznámce.
+    live.key(app, combo("n"), Modifiers::CTRL);
+    assert!(app.prompt.is_none() && app.settings.is_some());
+    assert_eq!(recording(app), None);
+    assert_eq!(app.effective_shortcuts().0["new-note"], "Ctrl+N");
+
+    // Esc nahrávání jen ukončí, klik mimo ovládací prvky taky.
+    live.named(app, Named::Enter);
+    assert_eq!(recording(app), Some("new-note"));
+    live.key(app, combo("c"), Modifiers::CTRL);
+    live.named(app, Named::Escape);
+    assert!(app.settings.is_some() && recording(app).is_none());
+    assert!(live.visible(app, reserved).is_none());
+    live.named(app, Named::Enter);
+    assert_eq!(recording(app), Some("new-note"));
+    let name = live.visible(app, "Nová poznámka").expect("název");
+    live.click(app, Point::new(name.x + 2.0, name.center_y()));
+    assert_eq!(recording(app), None);
+}
+
+#[test]
+fn a_held_shortcut_does_not_run_after_it_was_recorded() {
+    use super::settings::field_id;
+    let (_dir, mut app) = settings_in("keys");
+    let app = &mut app;
+    let mut live = Live::new();
+    let filter = SettingsMessage::KeyFilter("Nová poznámka".to_owned());
+    let _ = app.update(Message::Settings(filter));
+    live.tab_to(app, &field_id("new-note"));
+    live.named(app, Named::Enter);
+    let combo = |key: &str| iced::keyboard::Key::Character(key.into());
+    let control = || iced::keyboard::Key::Named(Named::Control);
+    live.press(app, control(), Modifiers::empty(), false);
+    live.press(app, combo("j"), Modifiers::CTRL, false);
+    assert_eq!(app.settings.as_ref().unwrap().recording, None);
+    assert_eq!(app.effective_shortcuts().0["new-note"], "Ctrl+J");
+    for _ in 0..3 {
+        live.press(app, combo("j"), Modifiers::CTRL, true);
+    }
+    assert!(app.prompt.is_none(), "podržená zkratka příkaz nespustí");
+    // Ctrl je pořád dole, zkratka s jinou klávesou ale platí hned.
+    live.key(app, comma(), Modifiers::CTRL);
+    assert!(app.settings.is_none());
+    live.press(app, combo("j"), Modifiers::CTRL, true);
+    assert!(app.prompt.is_none());
+    live.key(app, comma(), Modifiers::CTRL);
+    assert!(app.settings.is_some());
+    live.release(app, combo("j"), Modifiers::CTRL);
+    live.release(app, control(), Modifiers::empty());
+    live.tab_to(app, &field_id("new-note"));
+
+    // Podržený Esc jen zruší nahrávání, Nastavení nezavře.
+    let escape = iced::keyboard::Key::Named(Named::Escape);
+    live.named(app, Named::Enter);
+    assert_eq!(app.settings.as_ref().unwrap().recording, Some("new-note"));
+    live.press(app, escape.clone(), Modifiers::empty(), false);
+    live.press(app, escape.clone(), Modifiers::empty(), true);
+    let window = app.settings.as_ref().expect("Nastavení");
+    assert!(window.recording.is_none());
+    live.release(app, escape, Modifiers::empty());
+
+    // Zkratka Nastavení ho zavře a podržená ho znovu neotevře; po uvolnění ano.
+    live.press(app, control(), Modifiers::empty(), false);
+    live.press(app, comma(), Modifiers::CTRL, false);
+    assert!(app.settings.is_none());
+    live.press(app, comma(), Modifiers::CTRL, true);
+    assert!(app.settings.is_none());
+    live.release(app, comma(), Modifiers::CTRL);
+    live.release(app, control(), Modifiers::empty());
+    live.key(app, comma(), Modifiers::CTRL);
+    assert!(app.settings.is_some());
+}
+
+#[test]
+fn a_held_enter_answers_one_question_and_does_not_reach_the_note() {
+    let (dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "[[a]]")], "a");
+    let app = &mut app;
+    let _ = app.update(Message::Editor(Action::Resize(Size::new(600.0, 800.0))));
+    let mut live = Live::new();
+    let enter = || iced::keyboard::Key::Named(Named::Enter);
+    let hold = |live: &mut Live, app: &mut Samar| {
+        live.press(app, enter(), Modifiers::empty(), false);
+        live.press(app, enter(), Modifiers::empty(), true);
+        live.press(app, enter(), Modifiers::empty(), true);
+    };
+    // Přejmenování se po Enteru ptá na odkazy; podržený Enter druhý dotaz nepotvrdí.
+    live.send(app, Message::ContextMenu("a.md".into()));
+    click(app, "Přejmenovat (F2)");
+    live.send(app, Message::PromptInput("c".into()));
+    hold(&mut live, app);
+    assert!(app.prompt.is_some(), "druhý dotaz čeká");
+    assert!(!dir.path().join("c.md").exists());
+    live.release(app, enter(), Modifiers::empty());
+    // Druhý stisk ho potvrdí a do poznámky nic nenapíše, další už ano.
+    hold(&mut live, app);
+    assert!(app.prompt.is_none());
+    assert!(dir.path().join("c.md").is_file());
+    live.send(app, Message::OpenNote("c.md".into()));
+    live.press(app, enter(), Modifiers::empty(), true);
+    assert_eq!(note_text(app), "A");
+    live.release(app, enter(), Modifiers::empty());
+    live.named(app, Named::Enter);
+    assert_eq!(note_text(app), "\nA");
+}
+
+#[test]
+fn a_letter_typed_before_enter_is_released_is_not_lost() {
+    let (dir, mut app) = open_vault_and_note(&[("a.md", "A")], "a");
+    let app = &mut app;
+    let _ = app.update(Message::Editor(Action::Resize(Size::new(600.0, 800.0))));
+    let mut live = Live::new();
+    let enter = || iced::keyboard::Key::Named(Named::Enter);
+    let letter = |text: &str| iced::keyboard::Key::Character(text.into());
+    let none = Modifiers::empty();
+    live.send(app, Message::NewEntry(true));
+    live.send(app, Message::PromptInput("nova".into()));
+    live.press(app, enter(), none, false);
+    assert!(app.prompt.is_none());
+    assert_eq!(open_note_path(app).as_deref(), Some("nova.md"));
+    let before = note_text(app);
+    live.press(app, enter(), none, true);
+    assert_eq!(note_text(app), before, "podržený Enter neodřádkuje");
+    live.press(app, letter("x"), none, false);
+    live.press(app, letter("x"), none, true);
+    live.press(app, enter(), none, true);
+    live.release(app, enter(), none);
+    live.release(app, letter("x"), none);
+    assert_eq!(note_text(app).replacen("xx", "", 1), before);
+    assert!(note_text(app).contains("xx"), "{}", note_text(app));
+    assert!(dir.path().join("nova.md").is_file());
+}
+
+#[test]
+fn a_held_enter_in_the_switcher_and_palette_stays_out_of_the_note() {
+    use super::palette::OverlayKind;
+    let enter = || iced::keyboard::Key::Named(Named::Enter);
+    let none = Modifiers::empty();
+    for (kind, query) in [
+        (OverlayKind::Switcher, "b"),
+        (OverlayKind::Palette, "zalozku"),
+    ] {
+        let (_dir, mut app) = open_vault_and_note(&[("a.md", "A"), ("b.md", "B")], "a");
+        let app = &mut app;
+        let _ = app.update(Message::Editor(Action::Resize(Size::new(600.0, 800.0))));
+        let mut live = Live::new();
+        live.send(app, Message::OpenOverlay(kind));
+        type_text(&mut live, app, query);
+        live.press(app, enter(), none, false);
+        assert!(app.overlay.is_none(), "{kind:?}");
+        let before = note_text(app);
+        live.press(app, enter(), none, true);
+        live.press(app, enter(), none, true);
+        assert_eq!(note_text(app), before, "{kind:?}");
+        // Písmeno projde i s Enterem dole, nový Enter po uvolnění taky.
+        type_text(&mut live, app, "x");
+        assert_eq!(note_text(app), format!("x{before}"), "{kind:?}");
+        live.release(app, enter(), none);
+        live.named(app, Named::Enter);
+        assert_eq!(note_text(app), format!("x\n{before}"), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_changed_colour_keeps_the_height_of_its_row() {
+    use super::settings::field_id;
+    for width in [900.0, 1100.0, 1280.0] {
+        let (_dir, mut app) = settings_in("appearance");
+        let mut live = Live::with_size(Size::new(width, 800.0));
+        let colours: Vec<&'static str> = app
+            .schema()
+            .iter()
+            .map(|setting| setting.key)
+            .filter(|key| key.starts_with("theme.colors."))
+            .collect();
+        let mut compared = 0;
+        for pair in colours.windows(2) {
+            let next = field_id(pair[1]);
+            let Some(before) = bounds_of(&mut live, &app, next.clone()) else {
+                continue;
+            };
+            let value = samar_core::settings::Value::Text("#123456".to_owned());
+            live.send(
+                &mut app,
+                Message::Settings(SettingsMessage::Set(pair[0], value)),
+            );
+            let after = bounds_of(&mut live, &app, next);
+            assert_eq!(
+                after.map(|b| b.y),
+                Some(before.y),
+                "{} při {width}",
+                pair[0]
+            );
+            compared += 1;
+        }
+        assert!(compared > 0);
+    }
 }
 
 #[test]
@@ -4483,6 +4794,8 @@ fn a_property_checkbox_takes_tab_and_space() {
     let _ = app.update(Message::PanelTab(super::bars::PanelTab::Properties));
     let mut live = Live::new();
     click_property(&mut live, app, "stav", 8.0);
+    // Za hodnotou je výběr jejího typu.
+    live.named(app, Named::Tab);
     live.named(app, Named::Tab);
     assert_eq!(focused(&mut live, app), [Some(property_id("hotovo"))]);
     live.named(app, Named::Space);
@@ -4504,11 +4817,86 @@ fn escape_closes_the_menu_of_property_types() {
     let mut live = Live::new();
     let kind = super::focus_ring::stop_id("kind", "stav");
     let menu = bounds_of(&mut live, app, kind).expect("výběr typu");
+    let closed = live.shot(app);
     live.click(app, menu.center());
     assert!(app.meta.menu);
+    let shown = live.menu_bottom(app, menu, &closed);
+    assert!(shown.is_some_and(|y| y > menu.y + 80.0), "{shown:?}");
     live.named(app, Named::Escape);
     assert!(!app.meta.menu);
+    assert_eq!(live.menu_bottom(app, menu, &closed), None);
     assert!(note_text(app).contains("stav: x\n"));
+}
+
+#[test]
+fn the_type_of_a_property_is_chosen_from_a_visible_menu() {
+    use super::focus_ring::stop_id;
+    use super::meta::property_id;
+    let (_dir, mut app) = note_with_properties();
+    let app = &mut app;
+    let mut live = Live::new();
+    // Tab: hodnota, její typ, další hodnota; zpět totéž.
+    click_property(&mut live, app, "stav", 8.0);
+    let kind = stop_id("kind", "stav");
+    live.named(app, Named::Tab);
+    assert_eq!(focused(&mut live, app), [Some(kind.clone())]);
+    live.named(app, Named::Tab);
+    assert_eq!(focused(&mut live, app), [Some(property_id("termin"))]);
+    let shift_tab = iced::keyboard::Key::Named(Named::Tab);
+    live.key(app, shift_tab, Modifiers::SHIFT);
+    assert_eq!(focused(&mut live, app), [Some(kind.clone())]);
+
+    // Šipka nahoru ani vlevo bez nabídky nic nemění, Enter i šipka dolů ji ukážou.
+    let before = note_text(app);
+    let select = bounds_of(&mut live, app, kind.clone()).expect("výběr typu");
+    let closed = live.shot(app);
+    live.named(app, Named::ArrowUp);
+    live.named(app, Named::ArrowLeft);
+    assert_eq!(live.menu_bottom(app, select, &closed), None);
+    for key in [Named::Enter, Named::ArrowDown] {
+        live.named(app, key);
+        let shown = live.menu_bottom(app, select, &closed);
+        assert!(shown.is_some_and(|y| y > select.y + 80.0), "{key:?}");
+        live.named(app, Named::Escape);
+        assert_eq!(live.menu_bottom(app, select, &closed), None);
+    }
+    assert_eq!(note_text(app), before);
+
+    // Číslo z „x“ nejde: hodnota zůstane v poznámce i v poli a panel řekne proč.
+    live.named(app, Named::Enter);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Enter);
+    assert!(!app.meta.menu);
+    assert_eq!(note_text(app), before);
+    assert!(
+        live.visible(app, "Není číslo, zůstává jako text.")
+            .is_some()
+    );
+    click_property(&mut live, app, "stav", 16.0);
+    live.named(app, Named::Backspace);
+    type_text(&mut live, app, "5");
+    live.named(app, Named::Enter);
+    assert!(note_text(app).contains("stav: 5\n"), "{}", note_text(app));
+    assert!(
+        live.visible(app, "Není číslo, zůstává jako text.")
+            .is_none()
+    );
+
+    // Výběr myší: klik na zaškrtávátko v nabídce hodnotu 5 taky nezahodí.
+    let place = bounds_of(&mut live, app, kind).expect("výběr typu");
+    let closed = live.shot(app);
+    live.click(app, place.center());
+    // Řádky nabídky jsou stejně vysoké jako výběr; zaškrtávátko je pátý, poslední.
+    let last = place.y + place.height * 5.5;
+    let bottom = live.menu_bottom(app, place, &closed).expect("nabídka");
+    assert!(bottom > last, "{bottom}");
+    live.click(app, Point::new(place.center_x(), last));
+    assert!(!app.meta.menu);
+    assert!(note_text(app).contains("stav: 5\n"), "{}", note_text(app));
+    assert!(
+        live.visible(app, "Není true ani false, zůstává jako text.")
+            .is_some()
+    );
 }
 
 #[test]

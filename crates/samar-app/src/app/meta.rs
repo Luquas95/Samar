@@ -95,6 +95,33 @@ const KINDS: [KindChoice; 5] = [
     KindChoice(PropertyKind::Checkbox),
 ];
 
+/// Hodnota typu `kind` z napsaného textu; `None`, když typu neodpovídá.
+fn parse(kind: PropertyKind, input: &str) -> Option<PropertyValue> {
+    let text = input.trim();
+    let known = ["", "true", "false"];
+    if kind == PropertyKind::Checkbox && !known.iter().any(|word| text.eq_ignore_ascii_case(word)) {
+        return None;
+    }
+    PropertyValue::from_input(kind, text)
+}
+
+/// Hodnota z poznámky převedená na typ `kind`; `None`, když by se převodem ztratila.
+fn converted(value: &PropertyValue, kind: PropertyKind) -> Option<PropertyValue> {
+    match kind {
+        PropertyKind::Text | PropertyKind::List => Some(value.convert(kind)),
+        _ => parse(kind, &value.as_text()),
+    }
+}
+
+/// Co hodnota, která neodpovídá typu, není.
+fn mismatch(kind: PropertyKind) -> &'static str {
+    match kind {
+        PropertyKind::Date => "Není datum ve tvaru RRRR-MM-DD",
+        PropertyKind::Checkbox => "Není true ani false",
+        _ => "Není číslo",
+    }
+}
+
 /// Rozepsaná hodnota vlastnosti a proč ji nejde uložit.
 #[derive(Debug, Default)]
 struct Draft {
@@ -397,21 +424,21 @@ impl Samar {
             return;
         };
         let kind = self.kind_of(key, &entry.value);
-        match PropertyValue::from_input(kind, &input) {
+        let before = converted(&entry.value, kind);
+        match parse(kind, &input) {
             Some(value) => {
                 // Hodnota vrácená na původní nic nemění a nemá co přidat do historie úprav.
-                if entry.value.convert(kind) != value {
+                if before.as_ref() != Some(&value) {
                     self.write_property(key, &value);
                 }
                 self.meta.drafts.remove(&slot);
             }
+            None if before.is_none() && input.trim() == entry.value.as_text().trim() => {
+                self.meta.drafts.remove(&slot);
+            }
             None => {
-                let error = match kind {
-                    PropertyKind::Date => "Není datum ve tvaru RRRR-MM-DD, neuloženo.",
-                    _ => "Není číslo, neuloženo.",
-                };
                 if let Some(draft) = self.meta.drafts.get_mut(&slot) {
-                    draft.error = Some(error.to_owned());
+                    draft.error = Some(format!("{}, neuloženo.", mismatch(kind)));
                 }
             }
         }
@@ -426,6 +453,8 @@ impl Samar {
         self.apply_frontmatter_edit(&text, &edit);
     }
 
+    /// Změní typ vlastnosti v celém vaultu. Hodnota, kterou na něj převést nejde, zůstane
+    /// v poznámce, jak je; panel ji ukáže jako text s vysvětlením.
     fn change_kind(&mut self, key: &str, kind: PropertyKind) {
         if let Some(workspace) = &mut self.workspace
             && let Err(error) = workspace.set_property_kind(key, kind)
@@ -436,11 +465,11 @@ impl Samar {
             .editor
             .properties()
             .and_then(|entries| entries.into_iter().find(|e| e.key == key));
-        if let Some(entry) = current {
-            let converted = entry.value.convert(kind);
-            if converted != entry.value {
-                self.write_property(key, &converted);
-            }
+        if let Some(entry) = current
+            && let Some(converted) = converted(&entry.value, kind)
+            && converted != entry.value
+        {
+            self.write_property(key, &converted);
         }
         // Rozepsaná hodnota mohla být neplatná jen pro předchozí typ.
         self.submit_property(key);
@@ -528,7 +557,11 @@ impl Samar {
         for entry in entries {
             let key = entry.key.clone();
             let kind = self.kind_of(&key, &entry.value);
-            let value = entry.value.convert(kind);
+            let value = converted(&entry.value, kind);
+            let misfit = value
+                .is_none()
+                .then(|| format!("{}, zůstává jako text.", mismatch(kind)));
+            let value = value.unwrap_or_else(|| entry.value.convert(PropertyKind::Text));
             let mut header =
                 row![container(self.label(key.clone(), colors.accent)).width(Length::Fill)]
                     .spacing(6)
@@ -567,7 +600,7 @@ impl Samar {
                 (_, false) => self.label(value.as_text(), colors.fg),
                 _ => {
                     let draft = self.meta.drafts.get(&(note.clone(), key.clone()));
-                    let error = draft.and_then(|draft| draft.error.clone());
+                    let error = draft.map_or(misfit, |draft| draft.error.clone());
                     let shown = draft.map_or_else(|| value.as_text(), |draft| draft.text.clone());
                     let placeholder = match kind {
                         PropertyKind::Date => "RRRR-MM-DD",

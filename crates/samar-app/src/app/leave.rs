@@ -5,9 +5,9 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::operation::{Focusable, Operation};
 use iced::advanced::widget::{self, Id, Widget, tree};
-use iced::advanced::{Clipboard, Shell, renderer};
+use iced::advanced::{Clipboard, Shell, overlay, renderer};
 use iced::keyboard::{self, Key, key::Named};
-use iced::{Element, Event, Length, Rectangle, Size, mouse};
+use iced::{Element, Event, Length, Rectangle, Size, Vector, mouse};
 
 use super::Message;
 
@@ -209,6 +209,23 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Leave<'_> {
             cursor,
             viewport,
         );
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 

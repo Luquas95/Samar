@@ -161,8 +161,25 @@ fn pressed(event: &Event) -> bool {
 struct StopMark {
     /// Zastaví se na ní Tab? (Ne na zašedlé.)
     step: bool,
+    /// Tab na ni dojde až za následujícím prvkem.
+    late: bool,
     /// Vyplní operace: fokus dostává bez rámečku.
     quiet: bool,
+}
+
+/// Kdy se na zastávce zastaví Tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Yes,
+    Skip,
+    /// Až za prvkem, který je v okně hned po ní.
+    Late,
+}
+
+impl Step {
+    fn when(on: bool) -> Self {
+        if on { Self::Yes } else { Self::Skip }
+    }
 }
 
 /// Fokus zastávky; id hlídá, že po překreslení nepřejde na jiný prvek na stejném místě.
@@ -185,10 +202,14 @@ impl Focus {
 
     /// Ohlásí se operaci jako zastávka. Tichá operace (po kliku myší) rámeček neukáže, ani když
     /// prvek fokus už má; rámeček, který vidět byl, zůstane.
-    fn report(&mut self, step: bool, bounds: Rectangle, operation: &mut dyn Operation) {
+    fn report(&mut self, step: Step, bounds: Rectangle, operation: &mut dyn Operation) {
         let id = self.id.clone();
         let shown = self.focused && self.visible;
-        let mut mark = StopMark { step, quiet: false };
+        let mut mark = StopMark {
+            step: step != Step::Skip,
+            late: step == Step::Late,
+            quiet: false,
+        };
         operation.custom(Some(&id), bounds, &mut mark);
         operation.focusable(Some(&id), bounds, self);
         if mark.quiet {
@@ -426,7 +447,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
     ) {
         let state = tree.state.downcast_mut::<Focus>();
         // Zašedlý prvek Tab přeskočí; fokus mu ale zůstane, ať během čekání neuteče jinam.
-        state.report(self.enabled() && !self.skipped, layout.bounds(), operation);
+        let step = Step::when(self.enabled() && !self.skipped);
+        state.report(step, layout.bounds(), operation);
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(
                 &mut tree.children[0],
@@ -460,7 +482,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Stop<'_> {
         );
         let state = tree.state.downcast_mut::<Focus>();
         if pressed(event) {
-            let over = self.enabled() && cursor.is_over(layout.bounds());
+            // Klik na prvek, který fokus má, ho nevezme, ani když se zrovna ovládat nedá
+            // (nahrávání zkratky).
+            let over = (self.enabled() || state.focused) && cursor.is_over(layout.bounds());
             let before = state.focused;
             state.press(over, self.tracked, shell);
             if self.in_prompt && state.focused != before {
@@ -919,6 +943,27 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Inert<'_> {
             viewport,
         );
     }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut widget::Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, iced::Theme, iced::Renderer>> {
+        // Zašedlý prvek nabídku neukáže.
+        if self.off {
+            return None;
+        }
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 impl<'a> From<Inert<'a>> for Element<'a, Message> {
@@ -944,8 +989,8 @@ pub(super) struct Select<'a, T> {
     shown: Vec<Shown<T>>,
     /// Výběr nabídku nezavře (zaškrtává se víc položek).
     stay: bool,
-    /// Tab nabídku přeskočí.
-    skipped: bool,
+    /// Tab na nabídku dojde až za prvkem, který je po ní.
+    late: bool,
     epoch: usize,
     font: Font,
     size: f32,
@@ -1297,7 +1342,7 @@ impl<T: Clone + ToString + PartialEq> Widget<Message, iced::Theme, iced::Rendere
         if let Some(selected) = &self.selected {
             operation.text(None, layout.bounds(), &selected.to_string());
         }
-        let step = !self.skipped;
+        let step = if self.late { Step::Late } else { Step::Yes };
         state.focus.report(step, layout.bounds(), operation);
     }
 
@@ -1657,8 +1702,9 @@ pub(super) struct DialogFocus {
     /// Posuvná plocha, do které vede následující průchod, a ta, ve které průchod je.
     ahead: Option<Scroller>,
     scroller: Option<Scroller>,
-    /// Následující prvek s fokusem je zastávka, ne textové pole; `true` = zastaví se na ní Tab.
-    mark: Option<bool>,
+    /// Následující prvek s fokusem je zastávka, ne textové pole: zastaví se na ní Tab a má na ni
+    /// dojít až za dalším prvkem?
+    mark: Option<(bool, bool)>,
     /// Prvky dialogu, které už průchod viděl.
     seen: Vec<Seen>,
     focused: Option<usize>,
@@ -1677,6 +1723,8 @@ struct Seen {
     stop: bool,
     /// Zastaví se na něm Tab?
     step: bool,
+    /// Dojde na něj Tab až za následujícím prvkem?
+    late: bool,
     /// Je na stránce, ne v navigaci ani v hlavičce?
     body: bool,
 }
@@ -1791,13 +1839,21 @@ impl DialogFocus {
             .or_else(|| self.from.as_ref().and_then(|id| self.position(id)));
         match &self.pass {
             Pass::Keep | Pass::Move(_) => None,
-            Pass::Step(false) => {
-                let from = start.map_or(0, |index| index + 1);
-                (from..count).chain(0..from).find(steps)
-            }
-            Pass::Step(true) => {
-                let from = start.unwrap_or(count);
-                (0..from).rev().chain((from..count).rev()).find(steps)
+            Pass::Step(back) => {
+                let mut order: Vec<usize> = (0..count).collect();
+                for index in 1..count {
+                    if self.seen[index - 1].late {
+                        order.swap(index - 1, index);
+                    }
+                }
+                let start = start.and_then(|at| order.iter().position(|index| *index == at));
+                if *back {
+                    order.rotate_left(start.unwrap_or(0));
+                    order.into_iter().rev().find(|index| steps(index))
+                } else {
+                    order.rotate_left(start.map_or(0, |at| at + 1));
+                    order.into_iter().find(|index| steps(index))
+                }
             }
             Pass::Go { id, page } => id.as_ref().and_then(|id| self.position(id)).or_else(|| {
                 self.seen
@@ -1899,7 +1955,7 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
     fn custom(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn std::any::Any) {
         self.mark = state.downcast_mut::<StopMark>().map(|mark| {
             mark.quiet = self.quiet;
-            mark.step
+            (mark.step, mark.late)
         });
     }
 
@@ -1915,7 +1971,8 @@ impl<T: From<FocusReport> + 'static> Operation<T> for DialogFocus {
         self.seen.push(Seen {
             id: id.cloned(),
             stop: mark.is_some(),
-            step: mark.unwrap_or(true),
+            step: mark.is_none_or(|(step, _)| step),
+            late: mark.is_some_and(|(_, late)| late),
             body: self
                 .scroller
                 .as_ref()
@@ -2169,7 +2226,8 @@ impl Samar {
         )
     }
 
-    /// Malá nabídka v postranním panelu. Tab ji přeskočí, jde mezi hodnotami vlastností.
+    /// Malá nabídka v hlavičce vlastnosti postranního panelu. Tab na ni dojde až za hodnotou,
+    /// která je pod ní.
     pub(super) fn compact_select<'a, T: Clone + ToString + PartialEq + 'a>(
         &self,
         id: Id,
@@ -2181,7 +2239,7 @@ impl Samar {
         let mut select = self.build_select(id, epoch, options, Some(selected), on_select, None);
         select.size = style::small_size(self.theme.font.size);
         select.padding = [2, 6].into();
-        select.skipped = true;
+        select.late = true;
         select.into()
     }
 
@@ -2241,7 +2299,7 @@ impl Samar {
             search,
             shown: Vec::new(),
             stay: false,
-            skipped: false,
+            late: false,
             epoch,
             font: self.ui_font.font,
             size: self.theme.font.size,
@@ -2283,7 +2341,7 @@ mod tests {
         let after = |focused, visible, quiet| {
             let mut stop = Focus::new(&Id::new("prvek"));
             (stop.focused, stop.visible) = (focused, visible);
-            stop.report(true, bounds, &mut Give { quiet });
+            stop.report(Step::Yes, bounds, &mut Give { quiet });
             assert!(stop.focused);
             stop.visible
         };
