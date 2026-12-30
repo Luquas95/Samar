@@ -14,6 +14,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ANSWER: usize = 32 * 1024 * 1024;
 /// Nejvíc položek, které kolekce smí mít.
 const MAX_ITEMS: usize = 50_000;
+/// Nejvíc uzlů XML v jedné odpovědi.
+const MAX_NODES: u32 = 4_000_000;
 /// Kolik položek se stahuje jedním dotazem.
 const BATCH: usize = 50;
 const XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>"#;
@@ -172,8 +174,11 @@ fn href_path(href: &str, origin: &str) -> Option<String> {
 fn document(body: &str) -> Result<roxmltree::Document<'_>, String> {
     roxmltree::Document::parse_with_options(
         body,
+        // Odpovědi CalDAV definici typu dokumentu nepotřebují; bez ní nejde odpověď nafouknout
+        // entitami. Počet uzlů omezuje paměť u velké odpovědi.
         roxmltree::ParsingOptions {
-            allow_dtd: true,
+            allow_dtd: false,
+            nodes_limit: MAX_NODES,
             ..roxmltree::ParsingOptions::default()
         },
     )
@@ -217,7 +222,11 @@ fn parse_multistatus(body: &str, origin: &str) -> Result<(Vec<Entry>, Option<Str
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
     let mut entries = Vec::new();
-    for response in named(root, "response") {
+    // Jen přímé potomky kořene: vnořená odpověď se nepočítá dvakrát.
+    for response in root
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "response")
+    {
         let Some(path) = text_of(response, "href").and_then(|h| href_path(&h, origin)) else {
             continue;
         };

@@ -194,7 +194,7 @@ fn synced_path(path: &str, settings: bool) -> bool {
 }
 
 /// Zapíše soubor atomicky (dočasný soubor a přejmenování).
-fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("Cesta nemá složku.")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let temp = dir.join(format!(
@@ -213,7 +213,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 /// Cesta souboru ve vaultu pro zápis: žádný existující předek ani cíl není symbolický odkaz.
-fn safe_local(root: &Path, relative: &str, settings: bool) -> Result<PathBuf, String> {
+pub(crate) fn safe_local(root: &Path, relative: &str, settings: bool) -> Result<PathBuf, String> {
     if !synced_path(relative, settings) {
         return Err(format!("Nebezpečná cesta „{relative}“."));
     }

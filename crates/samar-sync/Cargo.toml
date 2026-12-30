@@ -20,6 +20,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 webpki-roots = "1"
 
 [dev-dependencies]
+jiff = { version = "1.1.0", default-features = false, features = ["alloc"] }
 tempfile = "3.27.0"
 
 [lints]

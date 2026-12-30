@@ -4,6 +4,7 @@
 pub mod client;
 pub mod ical;
 pub mod item;
+pub mod sync;
 
 pub use ical::Todo;
 pub use item::{Item, State};
