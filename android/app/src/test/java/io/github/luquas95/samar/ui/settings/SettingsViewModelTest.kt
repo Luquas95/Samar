@@ -50,7 +50,7 @@ internal object TestSchema {
     val settings: List<SchemaSetting> =
         listOf(
             setting(
-                "theme.preset", "appearance", "choice", JsonPrimitive("default"), label = "Téma",
+                "theme.preset", "appearance", "choice", JsonPrimitive("default"), label = "Motiv",
                 choices = listOf(SchemaChoice("default", "Default"), SchemaChoice("ufo", "UFO")),
             ),
             setting("theme.font.size", "appearance", "int", JsonPrimitive(15), label = "Velikost písma", min = 8, max = 32),
@@ -72,7 +72,7 @@ internal object TestSchema {
             SchemaSection("appearance", "Vzhled"),
             SchemaSection("home", "Plocha Domů"),
             SchemaSection("editor", "Editor"),
-            SchemaSection("files", "Soubory a vault"),
+            SchemaSection("files", "Soubory a odkazy"),
             SchemaSection("keys", "Zkratky"),
             SchemaSection("about", "O aplikaci"),
         )

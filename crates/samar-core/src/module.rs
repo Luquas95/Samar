@@ -59,7 +59,7 @@ impl ModuleGroup {
             Self::Writing => "Psaní a úpravy",
             Self::Panels => "Lišty a panely",
             Self::Blocks => "Bloky a skripty",
-            Self::Documents => "Kresby, dokumenty a graf",
+            Self::Documents => "Kresby a dokumenty",
             Self::Connections => "Propojení a přenos",
         }
     }
@@ -582,7 +582,7 @@ pub const BUILTIN: [Manifest; 48] = [
         ids::SYNC,
         ModuleGroup::Connections,
         "Synchronizace",
-        "Synchronizace vaultu přes WebDAV: podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Vyžaduje nastavení v globálním konfiguračním souboru.",
+        "Synchronizace vaultu přes WebDAV: podle hashů a časů, slučování změn, kopie při konfliktu, běh na pozadí a volitelné šifrování. Připojení k serveru se ukládá mimo vault.",
         &[],
     ),
     builtin(

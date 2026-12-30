@@ -3,6 +3,7 @@
 use iced::Task;
 use iced::widget::Id;
 
+use super::keyring::PlainAnswer;
 use super::{MenuItem, Message, Prompt, Samar};
 use crate::workspace::parent_of;
 
@@ -116,8 +117,7 @@ impl Samar {
                 ));
             }
             MenuItem::CopyPath => {
-                self.inform(format!("Cesta zkopírována: {path}"));
-                return iced::clipboard::write(path);
+                return self.update(Message::CopyPath(path));
             }
             MenuItem::ShowInFileManager => {
                 if let Some(workspace) = &self.workspace {
@@ -202,14 +202,41 @@ impl Samar {
         };
         let name = std::mem::take(&mut self.prompt_input);
         if matches!(prompt, Prompt::ConfirmClose) {
+            self.keyring.exiting = true;
             return iced::exit();
         }
         if let Prompt::Rescue { path, .. } = &prompt {
             self.restore_rescue(path);
             return Task::none();
         }
+        if let Prompt::ConfirmForgetVault { path } = &prompt {
+            self.confirm_forget(path);
+            return Task::none();
+        }
+        if let Prompt::ConfirmDisconnect { path } = &prompt {
+            self.confirm_disconnect(path);
+            return Task::none();
+        }
+        if let Prompt::ConfirmDeleteOption { key } = prompt {
+            self.delete_secret_option(key);
+            return Task::none();
+        }
+        if let Prompt::PlainPassword { path, .. } = &prompt {
+            self.save_consented(path, true);
+            return self.settings_effects();
+        }
+        if let Prompt::PlainOption { key, .. } = prompt {
+            self.answer_secret_option(key, PlainAnswer::Plain);
+            return self.settings_effects();
+        }
+        if let Prompt::UnsavedSettings { what, next } = prompt {
+            return self.save_unsaved(what, next);
+        }
         if let Prompt::ConfirmSync { first, deletes, .. } = prompt {
-            self.editor.request_focus();
+            // Synchronizaci jde spustit i z Nastavení, klávesy pak patří jemu.
+            if self.settings.is_none() {
+                self.editor.request_focus();
+            }
             self.sync_confirm(first, deletes);
             return Task::none();
         }
@@ -232,8 +259,11 @@ impl Samar {
             self.editor.request_focus();
             return Task::none();
         }
-        if let Prompt::ConfirmModuleOff { id, .. } = prompt {
-            self.confirm_module_off(id);
+        if let Prompt::ConfirmModuleOff { id, vault, .. } = prompt {
+            match vault {
+                Some(vault) => self.confirm_other_module_off(id, &vault),
+                None => self.confirm_module_off(id),
+            }
             if self.settings.is_none() {
                 self.editor.request_focus();
             }
@@ -294,7 +324,13 @@ impl Samar {
             | Prompt::ConfirmModuleOff { .. }
             | Prompt::VaultReplace(_)
             | Prompt::ConfirmClose
-            | Prompt::Rescue { .. } => Ok(None),
+            | Prompt::Rescue { .. }
+            | Prompt::ConfirmForgetVault { .. }
+            | Prompt::ConfirmDisconnect { .. }
+            | Prompt::PlainPassword { .. }
+            | Prompt::PlainOption { .. }
+            | Prompt::ConfirmDeleteOption { .. }
+            | Prompt::UnsavedSettings { .. } => Ok(None),
         };
         self.settle_autosave();
         match result {

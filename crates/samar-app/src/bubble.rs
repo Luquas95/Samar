@@ -25,6 +25,10 @@ use crate::app::Message;
 
 /// Vnitřní okraj bubliny.
 const PADDING: Vector = Vector::new(8.0, 5.0);
+/// Největší šířka bubliny; delší popis se v ní zalomí.
+const MAX_WIDTH: f32 = 480.0;
+/// Nejmenší odstup bubliny od levé a pravé hrany okna.
+const EDGE: f32 = 2.0;
 /// Mezera mezi prvkem a bublinou.
 const GAP: f32 = 6.0;
 /// Mezera mezi popisem a zkratkou.
@@ -370,7 +374,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Bubble<'_> {
                 style: self.style,
                 state,
                 fade: self.timing.fade,
-                below: true,
             }))
         });
         match (content, bubble) {
@@ -422,8 +425,6 @@ struct Overlay<'b> {
     style: BubbleStyle,
     state: State,
     fade: Duration,
-    /// Bublina je pod prvkem (jinak nad ním); určí se při rozložení.
-    below: bool,
 }
 
 impl Overlay<'_> {
@@ -441,10 +442,18 @@ impl Overlay<'_> {
         }
     }
 
-    fn measure(&self, content: &str, font: Font, size: f32) -> Size {
-        let text = self.text(content, font, size);
+    /// Popis zalomený na šířku `width`; i uvnitř dlouhého slova (cesta, adresa).
+    fn label_text(&self, width: f32) -> text::Text<String, Font> {
+        text::Text {
+            bounds: Size::new(width, f32::INFINITY),
+            wrapping: text::Wrapping::WordOrGlyph,
+            ..self.text(self.label, self.font, self.size)
+        }
+    }
+
+    fn measure(text: &text::Text<String, Font>) -> Size {
         <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
-            content,
+            content: text.content.as_str(),
             bounds: text.bounds,
             size: text.size,
             line_height: text.line_height,
@@ -460,27 +469,39 @@ impl Overlay<'_> {
     fn shortcut_size(&self) -> f32 {
         (self.size - 1.5).max(10.0)
     }
-}
 
-impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
-    fn layout(&mut self, _renderer: &iced::Renderer, bounds: Size) -> layout::Node {
-        let label = self.measure(self.label, self.font, self.size);
+    /// Místo bubliny v okně velikosti `bounds`: pod prvkem, a když se tam nevejde, nad ním.
+    /// Druhá hodnota je šířka, na kterou se popis zalamuje.
+    fn place(&self, bounds: Size) -> (Rectangle, f32) {
         let shortcut = self
             .shortcut
-            .map(|keys| self.measure(keys, self.mono, self.shortcut_size()));
-        let width =
-            label.width + shortcut.map_or(0.0, |size| size.width + SHORTCUT_GAP) + 2.0 * PADDING.x;
+            .map(|keys| Self::measure(&self.text(keys, self.mono, self.shortcut_size())));
+        let beside = shortcut.map_or(0.0, |size| size.width + SHORTCUT_GAP) + 2.0 * PADDING.x;
+        let room = MAX_WIDTH.min(bounds.width - 2.0 * EDGE);
+        let label_width = (room - beside).max(1.0);
+        let label = Self::measure(&self.label_text(label_width));
+        let width = label.width + beside;
         let height = label.height.max(shortcut.map_or(0.0, |s| s.height)) + 2.0 * PADDING.y;
-        let mut x = self.anchor.center_x() - width / 2.0;
-        x = x.min(bounds.width - width - 2.0).max(2.0);
+        let x = (self.anchor.center_x() - width / 2.0)
+            .min(bounds.width - width - EDGE)
+            .max(EDGE);
         let below = self.anchor.y + self.anchor.height + GAP + height <= bounds.height;
-        self.below = below;
         let y = if below {
             self.anchor.y + self.anchor.height + GAP
         } else {
             (self.anchor.y - GAP - height).max(0.0)
         };
-        layout::Node::new(Size::new(width, height)).move_to(Point::new(x, y))
+        let place = Rectangle::new(Point::new(x, y), Size::new(width, height));
+        (place, label_width)
+    }
+}
+
+impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
+    fn layout(&mut self, _renderer: &iced::Renderer, bounds: Size) -> layout::Node {
+        let (place, label_width) = self.place(bounds);
+        // Kreslí jiná instance než ta, která rozložení počítala: šířku zalomení jí předá uzel.
+        let label = layout::Node::new(Size::new(label_width, place.height));
+        layout::Node::with_children(place.size(), vec![label]).move_to(place.position())
     }
 
     fn draw(
@@ -500,7 +521,8 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
             ..color
         };
         // Bublina dojede z místa u prvku na své místo.
-        let slide = (1.0 - opacity) * SLIDE * if self.below { -1.0 } else { 1.0 };
+        let below = layout.bounds().y >= self.anchor.y;
+        let slide = (1.0 - opacity) * SLIDE * if below { -1.0 } else { 1.0 };
         let bounds = layout.bounds() + Vector::new(0.0, slide);
         let shadow = match self.style.glow {
             Some(glow) => Shadow {
@@ -527,24 +549,30 @@ impl overlay::Overlay<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
             },
             fade(self.style.background),
         );
-        let label_size = self.measure(self.label, self.font, self.size);
-        // Text se kreslí do změřeného rámečku: s nekonečnými mezemi by ho renderer zalomil.
+        let label_width = layout
+            .children()
+            .next()
+            .map_or(MAX_WIDTH, |label| label.bounds().width);
+        let label = self.label_text(label_width);
+        let label_size = Self::measure(&label);
+        // Text se kreslí do konečného rámečku: s nekonečnými mezemi by ho renderer zalomil.
+        // Šířka je stejná jako při měření, ať se zalomí na týchž místech.
         renderer.fill_text(
             text::Text {
-                bounds: Size::new(label_size.width + 1.0, label_size.height + 1.0),
-                ..self.text(self.label, self.font, self.size)
+                bounds: Size::new(label_width, label_size.height + 1.0),
+                ..label
             },
             Point::new(bounds.x + PADDING.x, bounds.y + PADDING.y),
             fade(self.style.text),
             bounds,
         );
         if let Some(keys) = self.shortcut {
-            let size = self.shortcut_size();
-            let measured = self.measure(keys, self.mono, size);
+            let keys = self.text(keys, self.mono, self.shortcut_size());
+            let measured = Self::measure(&keys);
             renderer.fill_text(
                 text::Text {
                     bounds: Size::new(measured.width + 1.0, measured.height + 1.0),
-                    ..self.text(keys, self.mono, size)
+                    ..keys
                 },
                 Point::new(
                     bounds.x + PADDING.x + label_size.width + SHORTCUT_GAP,
@@ -636,6 +664,46 @@ mod tests {
         assert!((state.opacity(now, instant.fade) - 1.0).abs() < 1e-6);
         let (state, _) = state.step(false, now, instant);
         assert_eq!(state, State::Idle);
+    }
+
+    #[test]
+    fn a_long_label_wraps_and_stays_inside_the_window() {
+        let window = Size::new(900.0, 600.0);
+        let place = |label: &str, window: Size| {
+            let color = Color::BLACK;
+            let overlay = Overlay {
+                anchor: Rectangle::new(Point::new(300.0, 560.0), Size::new(500.0, 20.0)),
+                label,
+                shortcut: None,
+                font: Font::default(),
+                mono: Font::MONOSPACE,
+                size: 13.0,
+                style: BubbleStyle {
+                    background: color,
+                    border: color,
+                    text: color,
+                    muted: color,
+                    glow: None,
+                    radius: 6.0,
+                },
+                state: State::default(),
+                fade: Duration::ZERO,
+            };
+            overlay.place(window).0
+        };
+        let short = place("Zavřít hlášku", window);
+        assert!(short.width < 200.0 && short.height < 40.0, "{short:?}");
+        // Slova i jedno dlouhé slovo (cesta).
+        for label in ["dlouhá hláška ".repeat(40), "/slozka".repeat(60)] {
+            for window in [window, Size::new(400.0, 600.0)] {
+                let place = place(&label, window);
+                assert!(place.height > 3.0 * 13.0, "{place:?}");
+                assert!(place.width <= MAX_WIDTH + 0.5, "{place:?}");
+                assert!(place.x >= 0.0 && place.y >= 0.0, "{place:?}");
+                assert!(place.x + place.width <= window.width + 0.5, "{place:?}");
+                assert!(place.y + place.height <= window.height, "{place:?}");
+            }
+        }
     }
 
     #[test]

@@ -6,6 +6,8 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use iced::advanced::widget::operation::{Operation, Outcome};
+use iced::keyboard::Modifiers;
+use iced::keyboard::key::Named;
 use iced::{Point, Settings, Size};
 use iced_test::Simulator;
 use iced_test::selector::{Candidate, Target};
@@ -146,7 +148,7 @@ fn new_note_rename_with_links_and_delete() {
     // Ctrl+N: dialog uprostřed okna, potvrzení tlačítkem OK.
     let _ = app.update(Message::NewEntry(true));
     let _ = app.update(Message::PromptInput("Nápad".into()));
-    click(&mut app, "OK");
+    click(&mut app, "OK (Enter)");
     assert!(dir.path().join("Nápad.md").is_file());
     assert!(shows(&app, "Nápad"));
 
@@ -154,7 +156,7 @@ fn new_note_rename_with_links_and_delete() {
     let _ = app.update(Message::ContextMenu("Nápad.md".into()));
     click(&mut app, "Přejmenovat (F2)");
     let _ = app.update(Message::PromptInput("Plán".into()));
-    click(&mut app, "OK");
+    click(&mut app, "OK (Enter)");
     click(&mut app, "Provést (Enter)");
     assert!(dir.path().join("Plán.md").is_file());
     assert!(!dir.path().join("Nápad.md").exists());
@@ -185,12 +187,18 @@ fn deleting_directly_has_its_own_texts_and_no_undo() {
         let _ = app.update(Message::ContextMenu(path.into()));
         assert!(!shows(&app, "Smazat (do koše) (Delete)"));
         click(&mut app, "Smazat (Delete)");
-        assert!(shows(&app, &format!("Smazat „{path}“?")));
+        assert!(shows(&app, &format!("Smazat „{path}“ natrvalo?")));
         assert!(shows(
             &app,
-            "Koš Samaru se nepoužije, smazané odloží jen server, pokud to umí."
+            "Položka zmizí natrvalo, bez koše a bez „Zpět“. Vrátit ji může jen server, pokud má vlastní koš."
         ));
-        click(&mut app, "Smazat (Enter)");
+        // Enter nevratné mazání zruší.
+        assert!(shows(&app, "Zrušit (Enter)"));
+        press(&mut app, enter(), false, false);
+        assert!(app.prompt.is_none() && dir.path().join(path).exists());
+        let _ = app.update(Message::ContextMenu(path.into()));
+        click(&mut app, "Smazat (Delete)");
+        click(&mut app, "Smazat");
         assert!(!dir.path().join(path).exists());
         assert!(!shows(&app, label));
         assert_eq!(app.message(), format!("Smazáno: {path}"));
@@ -262,9 +270,9 @@ fn palette_search_and_a_setting_written_to_config() {
     click(&mut app, "Nastavení");
     assert!(app.settings.is_some());
 
-    // Navigace i odchod jsou vidět i se skrytým levým panelem.
+    // Navigace je vidět i se skrytým levým panelem.
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
-    assert!(shows(&app, "Soubory a vault") && shows(&app, "‹ Zpět do poznámek"));
+    assert!(shows(&app, "Soubory a odkazy"));
 
     // Klik na název modulu rozbalí jeho volby; přepínač volby (vpravo v jejím řádku) se zapíše
     // do konfigurace vaultu.
@@ -275,12 +283,8 @@ fn palette_search_and_a_setting_written_to_config() {
     with_ui(&mut app, |ui| {
         let found = ui.find(text(description)).expect("popis volby v Nastavení");
         let bounds = found.visible_bounds().expect("viditelný popis");
-        // Sloupec voleb (i s okraji 32 px) začíná za navigací a je nejvýš 820 px široký; volby
-        // modulu jsou zleva odsazené. Přepínač je u pravého okraje obsahu, svisle
-        // uprostřed řádku.
-        let nav = bounds.x - 32.0 - super::settings_view::OPTION_INDENT;
-        let right = nav + (WINDOW.width - nav).min(820.0) - 32.0;
-        ui.point_at(Point::new(right - 17.0, bounds.y + 2.0));
+        // Přepínač je u pravého okraje karty ve výšce názvu, který je nad popisem.
+        ui.point_at(Point::new(controls_right() - 17.0, bounds.y - 11.0));
         let _ = ui.simulate(iced_test::simulator::click());
     });
     let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
@@ -364,6 +368,24 @@ fn ufo_illustrations_never_hide_content_in_a_small_window() {
     }
 }
 
+/// Pravý okraj ovládacích prvků voleb v dialogu Nastavení uprostřed okna.
+fn controls_right() -> f32 {
+    let dialog = super::settings_view::dialog_size(WINDOW).expect("dialog");
+    // Uvnitř rámečku dialogu (1 px).
+    f32::midpoint(WINDOW.width, dialog.width) - 1.0 - super::settings_view::CONTROL_INSET
+}
+
+/// Klik na křížek v hlavičce Nastavení (první řádek, vpravo nahoře v dialogu).
+fn click_close(app: &mut Samar) {
+    let dialog = super::settings_view::dialog_size(WINDOW).expect("dialog");
+    let right = f32::midpoint(WINDOW.width, dialog.width);
+    let top = (WINDOW.height - dialog.height) / 2.0;
+    with_ui(app, |ui| {
+        ui.point_at(Point::new(right - 28.0 - 14.0, top + 18.0 + 20.0));
+        let _ = ui.simulate(iced_test::simulator::click());
+    });
+}
+
 /// Vault s otevřeným Nastavením v oddílu `section` (#306).
 fn settings_in(section: &'static str) -> (tempfile::TempDir, Samar) {
     let dir = vault_dir(&[("a.md", "x")]);
@@ -386,10 +408,9 @@ fn every_setting_has_a_row_in_its_settings_section() {
             enable: true,
         }));
     }
-    let schema: Vec<_> = core_schema()
-        .into_iter()
-        .chain(app.modules.all_settings().cloned())
-        .collect();
+    // Bez voleb společného připojení k WebDAV, ty nahradila stránka Vaulty.
+    let schema = app.shown_schema();
+    assert!(schema.len() > core_schema().len());
     assert!(schema.len() > 60, "{}", schema.len());
     for setting in &schema {
         let section = setting.section;
@@ -438,7 +459,14 @@ fn search_finds_by_label_description_and_key_and_leads_to_the_setting() {
             Some(super::modules::SYNC)
         )
     );
-    assert!(shows(&app, "Adresa WebDAV"));
+    // Volby připojení v kartě modulu nejsou, vede z ní odkaz na stránku Vaulty.
+    assert!(!shows(&app, "Adresa WebDAV"));
+    assert!(shows(
+        &app,
+        "Připojení se nastavuje pro každý vault zvlášť."
+    ));
+    click(&mut app, "Otevřít Vaulty");
+    assert_eq!(window(&app).0, "vaults");
 }
 
 #[test]
@@ -470,7 +498,11 @@ fn a_module_group_switches_its_modules_and_counts_them() {
     )));
     assert!(!app.module_on(super::modules::GRAPH));
     assert!(shows(&app, &format!("{}/{total}", total - 1)));
-    // Volby vypnutého modulu zůstanou vidět s vysvětlením.
+    // Vypnutý modul má kartu bez voleb.
+    assert!(!shows(&app, "Popisky uzlů") && !shows(&app, hint));
+    assert!(shows(&app, "Vypnuto – nezobrazuje se a neběží"));
+    // Skok z hledání volbu ukáže i s vysvětlením.
+    let _ = app.update(Message::Settings(SettingsMessage::Goto("graph.labels")));
     assert!(shows(&app, "Popisky uzlů") && shows(&app, hint));
 }
 
@@ -503,11 +535,29 @@ fn every_module_has_its_row_on_exactly_one_page() {
 }
 
 #[test]
-fn settings_can_be_left_by_mouse_even_with_the_left_panel_hidden() {
+fn settings_are_closed_by_the_cross_and_not_by_a_click_beside_the_dialog() {
     let (_dir, mut app) = settings_in("general");
     let _ = app.update(Message::ToggleSidePanel(super::Area::LeftPanel));
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
-    click(&mut app, "‹ Zpět do poznámek");
+    // Klik do ztmavené aplikace nic neudělá ani s ní, ani s Nastavením.
+    let tab = app
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.tabs().active_path().map(str::to_owned));
+    for at in [Point::new(5.0, 5.0), Point::new(40.0, 450.0)] {
+        with_ui(&mut app, |ui| {
+            ui.point_at(at);
+            let _ = ui.simulate(iced_test::simulator::click());
+        });
+    }
+    assert!(app.settings.is_some() && app.overlay.is_none());
+    let after = app
+        .workspace
+        .as_ref()
+        .and_then(|ws| ws.tabs().active_path());
+    assert_eq!(after, tab.as_deref());
+    assert!(!app.side_panel_shown(super::Area::LeftPanel));
+    click_close(&mut app);
     assert!(app.settings.is_none());
     // Panel zůstal, jak byl.
     assert!(!app.side_panel_shown(super::Area::LeftPanel));
@@ -518,15 +568,15 @@ fn press(app: &mut Samar, key: iced::keyboard::Key, ctrl: bool, handled: bool) {
     let _ = app.update(Message::KeyPressed {
         key,
         modifiers: if ctrl {
-            iced::keyboard::Modifiers::CTRL
+            Modifiers::CTRL
         } else {
-            iced::keyboard::Modifiers::empty()
+            Modifiers::empty()
         },
         handled,
     });
 }
 
-const ESCAPE: iced::keyboard::Key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape);
+const ESCAPE: iced::keyboard::Key = iced::keyboard::Key::Named(Named::Escape);
 
 fn comma() -> iced::keyboard::Key {
     iced::keyboard::Key::Character(",".into())
@@ -612,6 +662,100 @@ impl Live {
         messages
     }
 
+    /// Zpráva i s úlohami, které z ní vzejdou (operace nad prvky), jako v okně.
+    fn send(&mut self, app: &mut Samar, message: Message) {
+        use iced_test::futures::futures::{StreamExt, executor::block_on};
+        use iced_test::runtime::{Action, task};
+        let mut waiting = std::collections::VecDeque::from([message]);
+        while let Some(message) = waiting.pop_front() {
+            let Some(mut actions) = task::into_stream(app.update(message)) else {
+                continue;
+            };
+            while let Some(action) = block_on(actions.next()) {
+                match action {
+                    Action::Output(message) => waiting.push_back(message),
+                    Action::Widget(operation) => {
+                        let mut ui = iced_test::runtime::UserInterface::build(
+                            app.view(),
+                            WINDOW,
+                            self.cache.take().unwrap_or_default(),
+                            &mut self.renderer,
+                        );
+                        let mut next = Some(operation);
+                        while let Some(mut operation) = next.take() {
+                            ui.operate(&self.renderer, operation.as_mut());
+                            if let Outcome::Chain(chained) = operation.finish() {
+                                next = Some(chained);
+                            }
+                        }
+                        self.cache = Some(ui.into_cache());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Stisk klávesy: nejdřív ho dostanou prvky, pak okno přes předplatné.
+    fn key(&mut self, app: &mut Samar, key: iced::keyboard::Key, modifiers: Modifiers) {
+        use iced::keyboard::key::{NativeCode, Physical};
+        let text = match &key {
+            iced::keyboard::Key::Character(text) if !modifiers.command() => Some(text.clone()),
+            _ => None,
+        };
+        let event = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: iced::keyboard::Location::Standard,
+            modifiers,
+            text,
+            repeat: false,
+        });
+        let mut messages: Vec<Message> = Vec::new();
+        let mut ui = iced_test::runtime::UserInterface::build(
+            app.view(),
+            WINDOW,
+            self.cache.take().unwrap_or_default(),
+            &mut self.renderer,
+        );
+        let (_, statuses) = ui.update(
+            &[event],
+            iced::mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut iced_test::core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = Some(ui.into_cache());
+        for message in messages {
+            self.send(app, message);
+        }
+        let handled = statuses.contains(&iced::event::Status::Captured);
+        self.send(
+            app,
+            Message::KeyPressed {
+                key,
+                modifiers,
+                handled,
+            },
+        );
+    }
+
+    fn named(&mut self, app: &mut Samar, key: Named) {
+        self.key(app, iced::keyboard::Key::Named(key), Modifiers::empty());
+    }
+
+    /// Dojde Tabem na prvek `id`.
+    fn tab_to(&mut self, app: &mut Samar, id: &iced::widget::Id) {
+        for _ in 0..200 {
+            self.named(app, Named::Tab);
+            if focused(self, app) == [Some(id.clone())] {
+                return;
+            }
+        }
+        panic!("na {id:?} Tab nedojde");
+    }
+
     /// Provede operaci nad prvky (posun) i s těmi, které na ni navazují.
     fn operate(&mut self, app: &Samar, operation: impl Operation<()> + 'static) {
         let mut ui = iced_test::runtime::UserInterface::build(
@@ -658,12 +802,8 @@ fn escape_really_closes_an_open_choice_list() {
     let (_dir, mut app) = settings_in("files");
     let mut live = Live::new();
     let label = live.visible(&app, "Nové poznámky").expect("volba");
-    // Rozbalovací seznam je u pravého okraje sloupce (nejvýš 820 px s okraji 32 px).
-    let left = label.x - 32.0;
-    let at = Point::new(
-        left + (WINDOW.width - left).min(820.0) - 32.0 - 12.0,
-        label.y + 20.0,
-    );
+    // Rozbalovací seznam je u pravého okraje karty.
+    let at = Point::new(controls_right() - 12.0, label.y + 20.0);
     let menu = |messages: &[Message]| {
         messages.iter().find_map(|message| match message {
             Message::Settings(SettingsMessage::Menu(open)) => Some(*open),
@@ -689,7 +829,7 @@ fn a_new_page_starts_at_the_top_and_a_jump_scrolls_to_the_row() {
     let mut live = Live::new();
     let label = "Vlastnost s časem úpravy";
     app.settings_message(SettingsMessage::Goto("linter.modified-property"));
-    assert_eq!(scroll(&app), Some(ScrollTarget::Focus));
+    assert_eq!(scroll(&app), Some(ScrollTarget::Jump));
     assert!(
         app.settings_memory
             .expanded
@@ -754,7 +894,7 @@ fn an_unfinished_value_is_saved_on_leaving_and_an_invalid_one_stops_it() {
         (window.section, window.focus),
         ("editor", Some("editor.indent"))
     );
-    assert!(shows(&app, "„nula“ není celé číslo"));
+    assert!(shows(&app, "Odsazení musí být číslo od 0 do 8."));
     send(&mut app, SettingsMessage::Section("files"));
     assert_eq!(app.settings.as_ref().map(|w| w.section), Some("editor"));
     // Zahození změny odchod uvolní a uložená hodnota zůstane.
@@ -794,9 +934,9 @@ fn a_narrow_window_goes_back_step_by_step() {
         let mut ui = Simulator::with_size(Settings::default(), size, app.view());
         ui.find(text(label)).is_ok()
     };
-    assert!(sees(&app, "‹ Oddíly") && !sees(&app, "‹ Zpět do poznámek"));
+    assert!(sees(&app, "‹ Oddíly") && !sees(&app, "APLIKACE"));
     press(&mut app, ESCAPE, false, false);
-    assert!(sees(&app, "‹ Zpět do poznámek") && !sees(&app, "‹ Oddíly"));
+    assert!(sees(&app, "APLIKACE") && !sees(&app, "‹ Oddíly"));
     press(&mut app, ESCAPE, false, false);
     assert!(app.settings.is_none());
 }
@@ -828,7 +968,7 @@ fn the_live_preview_yields_to_options_in_a_narrow_window() {
             "náhled v okně {size:?}"
         );
         // Názvy voleb ani nadpis se neořízly: jsou celé uvnitř okna.
-        for label in ["Vzhled", "Velikost písma", "Barevné tagy", "Téma"] {
+        for label in ["Vzhled", "Velikost písma", "Barevné tagy", "Motiv"] {
             let target = ui
                 .find(text(label))
                 .unwrap_or_else(|error| panic!("{label:?} v okně {size:?} není: {error:?}"));
@@ -1349,4 +1489,1946 @@ fn the_section_icons_wrap_instead_of_being_cut_off_in_a_narrow_panel() {
             assert!(lines.len() > 1, "poměr {ratio}: úzký panel ikony zalomí");
         }
     }
+}
+
+/// Stránka Vaulty v izolovaném prostředí: otevřený vault `otevreny` a známý `druhy`.
+#[cfg(unix)]
+struct Vaults {
+    dir: tempfile::TempDir,
+    app: Samar,
+    _tool: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(unix)]
+impl Vaults {
+    fn new(config: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let _tool = crate::secrets::tests::fake_tool(dir.path());
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        fs::write(dir.path().join("config/config.toml"), config).unwrap();
+        let mut app = app();
+        app.global_config = Some(dir.path().join("config/config.toml"));
+        app.recent_path = Some(dir.path().join("recent-vaults.toml"));
+        for name in ["druhy", "otevreny"] {
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("a.md"), "A").unwrap();
+            let _ = app.update(Message::OpenVault(dir.path().join(name)));
+        }
+        let _ = app.update(Message::OpenSettings);
+        let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+        Self { dir, app, _tool }
+    }
+
+    /// Skutečná cesta vaultu, jak ji drží seznam.
+    fn vault(&self, name: &str) -> std::path::PathBuf {
+        fs::canonicalize(self.dir.path()).unwrap().join(name)
+    }
+
+    fn send(&mut self, message: super::vaults::VaultsMessage) {
+        let _ = self
+            .app
+            .update(Message::Settings(SettingsMessage::Vaults(message)));
+    }
+
+    fn fill(&mut self, url: &str, password: &str) {
+        use super::vaults::{FormEdit, Hidden, VaultsMessage};
+        for edit in [
+            FormEdit::Url(url.into()),
+            FormEdit::User("user".into()),
+            FormEdit::Password(Hidden(password.into())),
+        ] {
+            self.send(VaultsMessage::Edit(edit));
+        }
+    }
+
+    /// Uloží formulář a dočká se klíčenky.
+    fn save(&mut self) {
+        self.send(super::vaults::VaultsMessage::Save);
+        self.settle();
+    }
+
+    /// Dočká se klíčenky.
+    fn settle(&mut self) {
+        super::keyring::tests::settle(&mut self.app);
+    }
+
+    /// Klíčenka přestane odpovídat (čeká na odemčení), nebo začne.
+    fn hold(&self, on: bool) {
+        let file = self.dir.path().join("hold");
+        if on {
+            fs::write(file, "").unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
+
+    /// Klíčenka odmítne uložit klíče, které obsahují `key`.
+    fn refuse(&self, key: &str) {
+        fs::write(self.dir.path().join("fail"), key).unwrap();
+    }
+
+    fn setting(&mut self, message: SettingsMessage) {
+        let _ = self.app.update(Message::Settings(message));
+    }
+
+    /// Klik na křížek hlavního okna.
+    fn close(&mut self) {
+        let _ = self.app.update(Message::CloseRequested);
+    }
+
+    fn exiting(&self) -> bool {
+        self.app.keyring.exiting
+    }
+
+    fn root(&self) -> std::path::PathBuf {
+        let workspace = self.app.workspace.as_ref().unwrap();
+        workspace.vault().root().to_owned()
+    }
+
+    /// Připojí otevřený vault a dočká se klíčenky.
+    fn connect(&mut self) {
+        let vault = self.vault("otevreny");
+        self.send(super::vaults::VaultsMessage::Connect(vault));
+        self.fill(DAV, "tajne-heslo");
+        self.save();
+    }
+
+    fn form_open(&self) -> bool {
+        let window = self.app.settings.as_ref();
+        window.is_some_and(|window| window.vaults.form.is_some())
+    }
+
+    fn connections(&self) -> String {
+        fs::read_to_string(self.dir.path().join("config/sync.toml")).unwrap_or_default()
+    }
+}
+
+#[cfg(unix)]
+const DAV: &str = "https://dav.example.com/poznamky";
+
+#[cfg(unix)]
+#[test]
+fn the_vaults_page_lists_known_vaults_and_has_no_scope_menu() {
+    let mut page = Vaults::new("");
+    let sections: Vec<&str> = page.app.nav_order();
+    let files = sections.iter().position(|id| *id == "files").unwrap();
+    assert_eq!(sections[files + 1], "vaults");
+    for label in [
+        "Vaulty",
+        "otevreny",
+        "druhy",
+        "otevřený",
+        "Nepřipojeno",
+        "Otevřít",
+        "Otevřít jinou složku…",
+    ] {
+        assert!(shows(&page.app, label), "{label}");
+    }
+    assert!(!shows(&page.app, "Platí pro") && !shows(&page.app, "jen všechny vaulty"));
+    // Nastavení jiného vaultu: „Platí pro“ se přepne a ukáže se Obecné.
+    let other = page.vault("druhy");
+    page.send(super::vaults::VaultsMessage::Show(other.clone(), "general"));
+    let window = page.app.settings.as_ref().unwrap();
+    assert_eq!(window.section, "general");
+    assert_eq!(window.scope, super::settings::Scope::Other(other));
+    // Složka, která zmizela, v seznamu zůstane s poznámkou a otevřít nejde.
+    fs::remove_dir_all(page.vault("druhy")).unwrap();
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Section("vaults")));
+    assert!(shows(&page.app, "složka nenalezena") && !shows(&page.app, "Otevřít"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_opened_from_the_vaults_page() {
+    let mut page = Vaults::new("");
+    click(&mut page.app, "Otevřít");
+    let root = |page: &Vaults| {
+        let workspace = page.app.workspace.as_ref().unwrap();
+        workspace.vault().root().to_owned()
+    };
+    assert_eq!(root(&page), page.vault("druhy"));
+    assert!(shows(&page.app, "Otevřít"), "nabízí se zase ten první");
+    // Vault, který mezitím zmizel: stránka to řekne.
+    fs::remove_dir_all(page.vault("otevreny")).unwrap();
+    click(&mut page.app, "Otevřít");
+    assert_eq!(root(&page), page.vault("druhy"));
+    let notice = page.app.notice.clone().unwrap();
+    assert!(shows(&page.app, &notice), "{notice}");
+    assert!(!shows(&page.app, "otevreny"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_removed_from_the_list_after_a_confirmation() {
+    let mut page = Vaults::new("");
+    let other = page.vault("druhy");
+    // Okno zrovna ukazuje nastavení odebíraného vaultu.
+    let scope = super::settings::Scope::Other(other.clone());
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Scope(scope)));
+    click(&mut page.app, "Odebrat ze seznamu");
+    assert!(shows(&page.app, "Odebrat vault „druhy“ ze seznamu?"));
+    let _ = page.app.update(Message::PromptCancel);
+    assert_eq!(page.app.recent.paths().len(), 2);
+    click(&mut page.app, "Odebrat ze seznamu");
+    click(&mut page.app, "Odebrat (Enter)");
+    assert_eq!(page.app.recent.paths(), [page.vault("otevreny")]);
+    assert!(other.join("a.md").exists(), "soubory zůstanou");
+    assert!(!shows(&page.app, "druhy") && !shows(&page.app, "Odebrat ze seznamu"));
+    let window = page.app.settings.as_ref().unwrap();
+    assert_eq!(window.scope, super::settings::Scope::Vault);
+    assert_eq!(window.scopes.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    click(&mut page.app, "Připojit WebDAV…");
+    assert!(shows(&page.app, "Adresa WebDAV") && !shows(&page.app, "Heslo k šifrování"));
+    page.fill(DAV, "tajne-heslo");
+    let window = format!("{:?}", page.app.settings);
+    assert!(!window.contains("tajne-heslo"), "heslo se nevypisuje");
+    page.send(VaultsMessage::Edit(FormEdit::Encrypt(true)));
+    assert!(shows(&page.app, "Heslo k šifrování"));
+    page.send(VaultsMessage::Edit(FormEdit::Encrypt(false)));
+    page.send(VaultsMessage::Edit(FormEdit::IntervalStep(10)));
+    page.send(VaultsMessage::Save);
+    // Klíčenka se ptá na pozadí, formulář zatím čeká.
+    assert!(shows(&page.app, "Čekám na klíčenku…"));
+    page.send(VaultsMessage::Edit(FormEdit::Url(
+        "https://jiny.example.com".into(),
+    )));
+    page.send(VaultsMessage::Cancel);
+    page.settle();
+    assert!(shows(&page.app, "Připojení uloženo."));
+    assert!(shows(&page.app, "Uloženo, zatím neověřeno"));
+    let status = format!("WebDAV: {DAV} · uživatel user");
+    assert!(shows(&page.app, &status) && !shows(&page.app, "Adresa WebDAV"));
+    let written = page.connections();
+    assert!(written.contains("interval = 10"), "{written}");
+    assert!(!written.contains("heslo"), "{written}");
+
+    // Úprava bez zadání hesla nechá uložené.
+    click(&mut page.app, "Upravit připojení");
+    page.send(VaultsMessage::Edit(FormEdit::Interval("30".into())));
+    page.save();
+    assert!(page.connections().contains("interval = 30"));
+    let key = crate::secrets::vault_key("sync.password", &vault);
+    let saved = crate::secrets::lookup(&key).unwrap();
+    assert_eq!(saved.as_deref(), Some("tajne-heslo"));
+
+    click(&mut page.app, "Odpojit");
+    assert!(shows(&page.app, "Odpojit vault „otevreny“ od WebDAV?"));
+    confirm_disconnect(&mut page);
+    page.settle();
+    assert!(!shows(&page.app, &status) && shows(&page.app, "Připojit WebDAV…"));
+    assert_eq!(crate::secrets::lookup(&key), Ok(None));
+    assert!(vault.join("a.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_keyring_never_blocks_the_vaults_page() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    page.connect();
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+    // Kdyby se na klíčenku čekalo v hlavním vlákně, test by tu zůstal stát.
+    page.hold(true);
+    page.app.close_settings();
+    let _ = page.app.update(Message::OpenSettings);
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, "Heslo: Zjišťuji…"));
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    // Karta i formulář: heslo a heslo k šifrování.
+    let placeholders = |page: &mut Vaults| -> Vec<&str> {
+        let window = page.app.settings.as_mut().unwrap();
+        window.vaults.secrets().map(|s| s.placeholder()).collect()
+    };
+    assert_eq!(placeholders(&mut page), ["zjišťuji, jestli je uložené…"; 4]);
+    page.hold(false);
+    page.settle();
+    let saved = "uložené, ponech prázdné";
+    assert_eq!(placeholders(&mut page), [saved, "", saved, ""]);
+    page.send(VaultsMessage::Cancel);
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+
+    page.hold(true);
+    click(&mut page.app, "Odpojit");
+    confirm_disconnect(&mut page);
+    assert!(shows(&page.app, "Odpojuji…"));
+    assert!(!page.connections().contains("tajne-heslo"));
+    // Zašedlé akce nic nedělají a připojit vault zatím nejde.
+    click(&mut page.app, "Odpojit");
+    assert!(page.app.prompt.is_none());
+    page.hold(false);
+    page.settle();
+    assert!(!shows(&page.app, "Odpojuji…") && shows(&page.app, "Připojit WebDAV…"));
+    let key = crate::secrets::vault_key("sync.password", &vault);
+    assert_eq!(crate::secrets::lookup(&key), Ok(None));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_secret_option_is_stored_in_the_background() {
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let config = |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml"));
+    page.setting(SettingsMessage::Section("integration"));
+    page.setting(SettingsMessage::Search("jira.token".into()));
+    let stored = || crate::secrets::lookup("jira.token").unwrap();
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    assert!(shows(&page.app, "Ukládám do klíčenky…"));
+    // Zavřené Nastavení uložení nezruší.
+    page.app.close_settings();
+    assert!(page.app.settings.is_none());
+    page.hold(false);
+    page.settle();
+    assert_eq!(stored().as_deref(), Some("tajny-token"));
+    assert!(!config(&page).unwrap().contains("tajny-token"));
+    // Klíčenka odmítne: do globálního souboru jde heslo jen se souhlasem.
+    page.refuse("jira.token");
+    let _ = page.app.update(Message::OpenSettings);
+    page.setting(SettingsMessage::Draft("jira.token", "druhy-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    assert!(!config(&page).unwrap().contains("druhy-token"));
+    assert!(shows(&page.app, "Neukládat (Enter)"));
+    click(&mut page.app, "Uložit čitelně");
+    assert!(config(&page).unwrap().contains("druhy-token"));
+    // Řádek volby není vidět, řekne to stavový řádek dialogu.
+    let done = page.app.message();
+    assert!(done.contains("v globálním config.toml"), "{done}");
+    assert!(shows(&page.app, &done));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_jira_token_is_read_in_the_background() {
+    let mut page =
+        Vaults::new("[jira]\nurl = \"https://jira.example.com\"\nemail = \"user@user.abc\"\n");
+    crate::secrets::store("jira.token", "token", "tajny-token").unwrap();
+    page.settle();
+    page.hold(true);
+    let view = page.app.jira_view("key: A-1");
+    assert!(view.error.is_none() && view.note.is_some());
+    let _ = page.app.update(Message::Tick(Instant::now()));
+    assert!(page.app.jira_config().is_none() && page.app.jira_token_pending());
+    page.hold(false);
+    page.settle();
+    let config = page.app.jira_config().unwrap().unwrap();
+    assert_eq!(config.token, "tajny-token");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_application_asks_about_an_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    // Zpět k úpravám.
+    page.close();
+    assert!(!page.exiting() && shows(&page.app, "Zahodit"));
+    page.close();
+    assert!(!page.exiting(), "dotaz už je na obrazovce");
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(!page.exiting() && page.form_open());
+    // Uložit, ale klíčenka odmítne: aplikace zůstane i s údaji.
+    page.refuse("sync.password");
+    page.close();
+    click(&mut page.app, "Uložit (Enter)");
+    page.settle();
+    assert!(!page.exiting());
+    assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
+    let _ = page.app.update(Message::PromptCancel);
+    assert!(!page.exiting() && page.form_open());
+    assert_eq!(page.connections(), "");
+    // Uložit: konec přijde, až klíčenka odpoví.
+    fs::remove_file(page.dir.path().join("fail")).unwrap();
+    page.close();
+    page.hold(true);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(!page.exiting());
+    assert!(shows(&page.app, super::keyring::EXIT_WAITS));
+    page.hold(false);
+    page.settle();
+    assert!(page.exiting());
+    assert!(page.connections().contains(DAV));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unsaved_connection_can_be_thrown_away_when_closing() {
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(super::vaults::VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.close();
+    click(&mut page.app, "Zahodit");
+    assert!(page.exiting());
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_the_application_asks_about_unsaved_list_text() {
+    use iced::widget::text_editor::Content;
+    let mut page = Vaults::new("");
+    page.setting(SettingsMessage::Section("editor"));
+    let write = |page: &mut Vaults, text: &str| {
+        *page.app.settings_blocks.get_mut("editor.rule").unwrap() = Content::with_text(text);
+    };
+    // Neplatný text uložit nejde: aplikace zůstane otevřená.
+    write(&mut page, "[[neplatne");
+    page.close();
+    assert!(!page.exiting() && page.app.prompt.is_some());
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(!page.exiting() && page.app.settings.is_some());
+    write(&mut page, "# rozepsáno");
+    page.close();
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.exiting());
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_waits_for_the_keyring_once() {
+    let mut page = Vaults::new("");
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.app.close_settings();
+    page.close();
+    assert!(!page.exiting());
+    assert_eq!(page.app.notice.as_deref(), Some(super::keyring::EXIT_WAITS));
+    page.hold(false);
+    page.settle();
+    assert!(page.exiting());
+
+    // Zamčená klíčenka konec nezdrží napořád.
+    page.app.keyring.exiting = false;
+    let _ = page.app.update(Message::OpenSettings);
+    page.hold(true);
+    page.setting(SettingsMessage::Draft("jira.token", "druhy-token".into()));
+    page.close();
+    assert!(!page.exiting());
+    page.close();
+    assert!(page.exiting());
+    page.hold(false);
+    page.settle();
+}
+
+#[cfg(unix)]
+#[test]
+fn another_vault_waits_for_the_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let (vault, other) = (page.vault("otevreny"), page.vault("druhy"));
+    page.send(VaultsMessage::Connect(vault.clone()));
+    page.fill(DAV, "tajne-heslo");
+    let fresh = page.dir.path().join("novy");
+    for message in [
+        Message::OpenVault(other.clone()),
+        Message::CreateVault(fresh.clone()),
+        Message::OpenSampleVault,
+    ] {
+        let _ = page.app.update(message);
+        assert!(shows(&page.app, "Zpět k úpravám"));
+        let _ = page.app.update(Message::PromptCancel);
+        assert!(page.form_open() && page.root() == vault);
+    }
+    assert!(!fresh.exists());
+    let _ = page.app.update(Message::OpenVault(other.clone()));
+    page.hold(true);
+    click(&mut page.app, "Uložit (Enter)");
+    assert_eq!(page.root(), vault, "čeká se na klíčenku");
+    page.hold(false);
+    page.settle();
+    assert_eq!(page.root(), other);
+    assert!(page.connections().contains(DAV));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_invalid_connection_shows_an_error_and_writes_nothing() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill("ftp://dav.example.com", "tajne-heslo");
+    page.send(VaultsMessage::Save);
+    assert!(shows(&page.app, "Adresa musí začínat https://."));
+    // Úprava chybu zruší; špatný interval má vlastní.
+    page.fill(DAV, "tajne-heslo");
+    assert!(!shows(&page.app, "Adresa musí začínat https://."));
+    page.send(VaultsMessage::Edit(FormEdit::Interval("často".into())));
+    page.send(VaultsMessage::Save);
+    assert!(shows(
+        &page.app,
+        "Interval musí být celé číslo minut od 0 do 1440."
+    ));
+    // Ověření neplatné adresy se na server nedostane.
+    page.fill("http://dav.example.com/a", "tajne-heslo");
+    click(&mut page.app, "Ověřit připojení");
+    let refused = super::sync_connections::SyncTestOutcome::HttpRefused
+        .verdict()
+        .unwrap_err()
+        .text;
+    assert!(shows(&page.app, &refused));
+    page.fill("", "tajne-heslo");
+    assert!(!shows(&page.app, &refused));
+    click(&mut page.app, "Ověřit připojení");
+    assert!(shows(&page.app, "Zadej adresu složky na serveru WebDAV."));
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn escape_closes_the_connection_form_before_settings() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    assert!(!page.app.settings_navigable(), "šipky patří formuláři");
+    press(&mut page.app, ESCAPE, false, true);
+    let window = page.app.settings.as_ref().unwrap();
+    assert!(window.vaults.form.is_none() && window.section == "vaults");
+    assert!(page.app.settings_navigable());
+    press(&mut page.app, ESCAPE, false, false);
+    assert!(page.app.settings.is_none());
+    assert_eq!(page.connections(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shared_connection_is_taken_over_from_the_card() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new(&format!(
+        "[sync]\nurl = \"{DAV}\"\nuser = \"user\"\npassword = \"tajne-heslo\"\n"
+    ));
+    // Druhý vault ho nabízí také; první v okně je otevřený.
+    click(&mut page.app, "Použít společné připojení");
+    page.settle();
+    assert!(shows(&page.app, &format!("WebDAV: {DAV} · uživatel user")));
+    // Tutéž složku na serveru druhý vault nedostane: údaje se otevřou k opravě.
+    let other = page.vault("druhy");
+    page.send(VaultsMessage::UseShared(other));
+    assert!(shows(&page.app, "Adresa WebDAV"));
+    assert!(!page.connections().contains("druhy"));
+}
+
+/// Které prvky mají klávesnici: jejich id, `None` = prvek bez id.
+fn focused(live: &mut Live, app: &Samar) -> Vec<Option<iced::widget::Id>> {
+    use std::sync::{Arc, Mutex};
+    struct Focused(Arc<Mutex<Vec<Option<iced::widget::Id>>>>);
+    impl Operation<()> for Focused {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+        fn focusable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            _bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if state.is_focused() {
+                self.0.lock().unwrap().push(id.cloned());
+            }
+        }
+    }
+    let found = Arc::new(Mutex::new(Vec::new()));
+    live.operate(app, Focused(Arc::clone(&found)));
+    let found = found.lock().unwrap();
+    found.clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn tab_circles_only_inside_the_settings_dialog() {
+    use super::focus_ring::DialogFocus;
+    use super::focus_ring::stop_id;
+    use super::settings::{field_id, search_id};
+    use iced::advanced::widget::operation::focusable::focus;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(super::vaults::VaultsMessage::Connect(vault));
+    let mut live = Live::new();
+    live.operate(&page.app, focus::<()>(search_id()));
+    // Kolo dopředu: za posledním prvkem je zase první.
+    let mut circle = vec![search_id()];
+    loop {
+        live.operate(&page.app, DialogFocus::step(false));
+        let [Some(id)]: [Option<iced::widget::Id>; 1] = focused(&mut live, &page.app)
+            .try_into()
+            .expect("jeden fokus")
+        else {
+            panic!("prvek bez id");
+        };
+        if id == circle[0] {
+            break;
+        }
+        assert!(!circle.contains(&id), "{id:?} dvakrát");
+        circle.push(id);
+    }
+    // Pořadí čtení: navigace, hlavička, stránka; ve formuláři pole, přepínače i tlačítka.
+    let expected = [
+        search_id(),
+        stop_id("nav", "vaults"),
+        stop_id("close", ""),
+        stop_id("vaults", "pick"),
+        field_id("vaults.url"),
+        field_id("vaults.user"),
+        field_id("vaults.password"),
+        stop_id("form", "Povolit nešifrované http://"),
+        stop_id("form", "Šifrovat obsah souborů"),
+        field_id("vaults.interval"),
+        stop_id("form", "Přenášet i nastavení vaultu"),
+        stop_id("form", "save"),
+        stop_id("form", "test"),
+        stop_id("form", "cancel"),
+    ];
+    let places: Vec<usize> = expected
+        .iter()
+        .map(|id| {
+            let place = circle.iter().position(|seen| seen == id);
+            place.unwrap_or_else(|| panic!("{id:?} v {circle:?}"))
+        })
+        .collect();
+    assert!(places.is_sorted(), "{places:?}");
+    // Navigace je jedna zastávka, ostatní oddíly jsou na šipkách.
+    for id in ["general", "about"] {
+        assert!(!circle.contains(&stop_id("nav", id)), "{id}");
+    }
+    // A zpátky z prvního na poslední.
+    live.operate(&page.app, DialogFocus::step(true));
+    assert_eq!(focused(&mut live, &page.app), [circle.last().cloned()]);
+    // Pole pod dialogem klávesnici ztratí, pole dialogu ne.
+    let filter = super::sidebar::tree_filter_id();
+    live.operate(&page.app, focus::<()>(filter.clone()));
+    assert_eq!(focused(&mut live, &page.app), [Some(filter)]);
+    live.operate(&page.app, DialogFocus::keep());
+    assert!(focused(&mut live, &page.app).is_empty());
+    live.operate(&page.app, DialogFocus::step(false));
+    live.operate(&page.app, DialogFocus::keep());
+    assert_eq!(focused(&mut live, &page.app), [Some(search_id())]);
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_settings_asks_about_an_unsaved_connection() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    // Nezměněný formulář se neptá.
+    press(&mut page.app, comma(), true, false);
+    assert!(page.app.settings.is_none() && page.app.prompt.is_none());
+    press(&mut page.app, comma(), true, false);
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    // Z jiné stránky se vrátí k formuláři.
+    let _ = page
+        .app
+        .update(Message::Settings(SettingsMessage::Section("editor")));
+    press(&mut page.app, comma(), true, false);
+    assert!(shows(&page.app, "Připojení není uložené"));
+    assert!(shows(&page.app, "Adresa WebDAV"));
+    assert!(!format!("{:?}", page.app.prompt).contains("tajne-heslo"));
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(page.form_open() && page.app.prompt.is_none());
+    // Esc zavírá jen formulář, zeptá se také.
+    press(&mut page.app, ESCAPE, false, false);
+    click(&mut page.app, "Zahodit");
+    assert!(!page.form_open() && page.app.settings.is_some());
+    assert_eq!(page.connections(), "");
+    // Uložit: Nastavení se zavře, až klíčenka odpoví.
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill("ftp://dav.example.com", "tajne-heslo");
+    press(&mut page.app, comma(), true, false);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.form_open(), "neplatná adresa zavření zastaví");
+    assert!(shows(&page.app, "Adresa musí začínat https://."));
+    page.fill(DAV, "tajne-heslo");
+    press(&mut page.app, comma(), true, false);
+    click(&mut page.app, "Uložit (Enter)");
+    assert!(page.app.settings.is_some());
+    page.settle();
+    assert!(page.app.settings.is_none());
+    assert!(page.connections().contains(DAV));
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_keyring_a_readable_password_needs_consent() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    *crate::secrets::TEST_TOOL.lock().unwrap() = None;
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.save();
+    assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
+    // Enter čitelné uložení odmítne, formulář zůstane i s chybou.
+    press(&mut page.app, enter(), false, false);
+    assert!(page.form_open() && page.app.prompt.is_none());
+    assert!(shows(
+        &page.app,
+        "Připojení není uložené: heslo se nepodařilo uložit do klíčenky."
+    ));
+    assert_eq!(page.connections(), "");
+    page.save();
+    click(&mut page.app, "Uložit čitelně");
+    page.settle();
+    assert!(!page.form_open());
+    assert!(page.connections().contains("tajne-heslo"));
+}
+
+/// Klávesa Enter.
+fn enter() -> iced::keyboard::Key {
+    iced::keyboard::Key::Named(Named::Enter)
+}
+
+/// Potvrdí otevřený dotaz na odpojení. Enter ho nepotvrdí, jen zruší.
+#[cfg(unix)]
+fn confirm_disconnect(page: &mut Vaults) {
+    assert!(shows(&page.app, "Zrušit (Enter)"));
+    assert_eq!(page.app.prompt_enter(), Some(super::PromptEnter::Cancel));
+    let _ = page.app.update(Message::PromptSubmit);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_locked_keyring_offers_to_try_again() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let file = |page: &Vaults, name: &str| page.dir.path().join(name);
+    let vault = page.vault("otevreny");
+    fs::write(file(&page, "locked"), "").unwrap();
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.save();
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(shows(&page.app, "Uložit čitelně do souboru") && shows(&page.app, "Neukládat"));
+    // Enter to jen zkusí znovu; odmítnuté odemčení se zeptá zase.
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(shows(&page.app, "Zkusit znovu (Enter)"));
+    assert_eq!(page.connections(), "");
+    click(&mut page.app, "Neukládat");
+    assert!(shows(
+        &page.app,
+        "Připojení není uložené: systémová klíčenka je zamčená."
+    ));
+    page.save();
+    fs::write(file(&page, "accept"), "").unwrap();
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(!page.form_open() && page.connections().contains(DAV));
+    assert!(!page.connections().contains("tajne-heslo"));
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+
+    // Karta: zamčená klíčenka není chybějící heslo a sama o odemčení nežádá.
+    fs::write(file(&page, "locked"), "").unwrap();
+    page.setting(SettingsMessage::Section("vaults"));
+    page.settle();
+    let locked = "Heslo: nejde zjistit, systémová klíčenka je zamčená.";
+    assert!(shows(&page.app, locked));
+    assert!(file(&page, "locked").exists());
+    fs::remove_file(file(&page, "accept")).unwrap();
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, locked), "uživatel odemčení odmítl");
+    fs::write(file(&page, "accept"), "").unwrap();
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+    assert!(!shows(&page.app, "Zkusit znovu"));
+}
+
+/// Zamkne klíčenku; `accept` = uživatel ji na výzvu odemkne.
+#[cfg(unix)]
+fn lock(page: &Vaults, accept: bool) {
+    let dir = page.dir.path();
+    fs::write(dir.join("locked"), "").unwrap();
+    if accept {
+        fs::write(dir.join("accept"), "").unwrap();
+    } else {
+        let _ = fs::remove_file(dir.join("accept"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_secret_option_is_never_readable_without_consent() {
+    use super::settings::field_id;
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let mut live = Live::new();
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    let before = config(&page);
+    page.setting(SettingsMessage::Section("integration"));
+    page.setting(SettingsMessage::Search("jira.token".into()));
+    let field = field_id("jira.token");
+    let type_it = |live: &mut Live, page: &mut Vaults| {
+        live.tab_to(&mut page.app, &field);
+        page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+        live.named(&mut page.app, Named::Enter);
+        wait(live, &mut page.app);
+    };
+    lock(&page, false);
+    type_it(&mut live, &mut page);
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(shows(&page.app, crate::secrets::UNLOCK_HINT));
+    assert!(shows(&page.app, "Uložit čitelně do souboru") && shows(&page.app, "Neukládat"));
+    assert_eq!(config(&page), before);
+    // Enter jen zkusí klíčenku znovu, zavření okna dotaz neobejde.
+    press(&mut page.app, enter(), false, false);
+    page.settle();
+    assert!(shows(&page.app, "Zkusit znovu (Enter)"));
+    page.close();
+    assert!(!page.exiting() && page.app.prompt.is_some());
+    // Neukládat: napsaná hodnota zmizí a pole má zase klávesnici.
+    live.send(&mut page.app, Message::PromptCancel);
+    assert_eq!(config(&page), before);
+    let window = page.app.settings.as_ref().unwrap();
+    assert!(!window.drafts.contains_key("jira.token") && page.app.prompt.is_none());
+    assert!(shows(
+        &page.app,
+        "Nová hodnota není uložená: systémová klíčenka je zamčená."
+    ));
+    assert_eq!(focused(&mut live, &page.app), [Some(field.clone())]);
+    // Odemčení při novém pokusu hodnotu uloží do klíčenky.
+    type_it(&mut live, &mut page);
+    lock(&page, true);
+    live.send(&mut page.app, Message::PromptRetry);
+    wait(&mut live, &mut page.app);
+    assert!(page.app.prompt.is_none());
+    assert_eq!(focused(&mut live, &page.app), [Some(field.clone())]);
+    assert_eq!(config(&page), before);
+    let stored = || crate::secrets::lookup("jira.token");
+    assert_eq!(stored(), Ok(Some("tajny-token".to_owned())));
+    // Mazání se zamčenou klíčenkou nezmizí potichu, po odemčení projde.
+    lock(&page, false);
+    page.setting(SettingsMessage::Reset("jira.token"));
+    let _ = page.app.update(Message::PromptSubmit);
+    page.settle();
+    assert!(shows(
+        &page.app,
+        "Hodnota v klíčence zůstala, protože klíčenka je zamčená. Odemkni ji a zkus to znovu."
+    ));
+    lock(&page, true);
+    page.setting(SettingsMessage::Reset("jira.token"));
+    let _ = page.app.update(Message::PromptSubmit);
+    page.settle();
+    assert_eq!(stored(), Ok(None));
+    // Čitelně jen s výslovným souhlasem.
+    lock(&page, false);
+    type_it(&mut live, &mut page);
+    click(&mut page.app, "Uložit čitelně do souboru");
+    assert!(config(&page).contains("tajny-token"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_question_about_a_secret_option_waits_for_other_dialogs() {
+    let mut page = Vaults::new("");
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    lock(&page, false);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.app.close_settings();
+    let _ = page.app.update(Message::NewEntry(true));
+    assert!(page.app.prompt.is_some());
+    page.settle();
+    assert!(!shows(&page.app, "Systémová klíčenka je zamčená"));
+    assert!(page.app.sync_tick().is_some(), "dotaz ještě přijde");
+    let _ = page.app.update(Message::PromptCancel);
+    let _ = page.app.update(Message::Tick(Instant::now()));
+    assert!(shows(&page.app, "Systémová klíčenka je zamčená"));
+    press(&mut page.app, ESCAPE, false, false);
+    assert!(page.app.prompt.is_none() && !config(&page).contains("tajny-token"));
+    let notice = page.app.notice.clone().unwrap();
+    assert!(notice.contains("Nová hodnota není uložená"), "{notice}");
+}
+
+#[cfg(unix)]
+const LEFT: &str =
+    "Připojení je odpojené, ale heslo v klíčence zůstalo, protože klíčenka je zamčená.";
+
+/// Připojí otevřený vault a odpojí ho se zamčenou klíčenkou. Vrátí klíč jeho hesla.
+#[cfg(unix)]
+fn disconnect_locked(page: &mut Vaults) -> String {
+    page.app.ui_state_path = Some(page.dir.path().join("ui-state.toml"));
+    page.connect();
+    let key = crate::secrets::vault_key("sync.password", &page.vault("otevreny"));
+    assert!(crate::secrets::lookup(&key).unwrap().is_some());
+    lock(page, false);
+    click(&mut page.app, "Odpojit");
+    confirm_disconnect(page);
+    page.settle();
+    assert!(shows(&page.app, "Připojit WebDAV…"));
+    assert!(shows(&page.app, LEFT));
+    key
+}
+
+/// Je záznam ve falešné klíčence? Na zámek nehledí.
+#[cfg(unix)]
+fn in_keyring(page: &Vaults, key: &str) -> bool {
+    page.dir.path().join("store").join(key).exists()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_password_left_in_a_locked_keyring_is_told_and_deleted_later() {
+    use super::focus_ring::stop_id;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let key = disconnect_locked(&mut page);
+    let state = |page: &Vaults| fs::read_to_string(page.dir.path().join("ui-state.toml")).unwrap();
+    assert!(state(&page).contains(&key) && !state(&page).contains("tajne-heslo"));
+    // Odmítnuté odemčení nic nezmění.
+    click(&mut page.app, "Smazat heslo");
+    assert!(shows(&page.app, "Mažu heslo z klíčenky…"));
+    page.settle();
+    assert!(shows(&page.app, LEFT) && in_keyring(&page, &key));
+    // Po restartu o heslu aplikace pořád ví.
+    page.app.keyring = super::keyring::Keyring::default();
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, LEFT));
+    // Klávesnicí, s odemčením.
+    lock(&page, true);
+    let vault = page.vault("otevreny");
+    live.tab_to(&mut page.app, &stop_id("vault-clean", vault.display()));
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    assert!(!in_keyring(&page, &key) && !state(&page).contains(&key));
+    assert!(!shows(&page.app, LEFT) && !shows(&page.app, "Smazat heslo"));
+    assert!(shows(&page.app, "Heslo je z klíčenky smazané."));
+    let connect = stop_id("vault-connect", vault.display());
+    assert_eq!(focused(&mut live, &page.app), [Some(connect)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_next_use_of_the_keyring_deletes_the_left_password() {
+    let mut page = Vaults::new("");
+    let key = disconnect_locked(&mut page);
+    // Vault mezitím ze seznamu zmizel, o heslu se ví dál.
+    let open = page.vault("otevreny");
+    let _ = page.app.update(Message::OpenVault(page.vault("druhy")));
+    let _ = page.app.update(Message::OpenSettings);
+    page.app.confirm_forget(&open);
+    page.setting(SettingsMessage::Section("vaults"));
+    assert!(shows(&page.app, LEFT) && shows(&page.app, "Vault „otevreny“"));
+    // Uložení jiného hesla klíčenku odemklo.
+    lock(&page, true);
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    assert!(!in_keyring(&page, &key) && in_keyring(&page, "jira.token"));
+    assert!(!shows(&page.app, LEFT));
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_again_cleans_up_but_keeps_the_new_password() {
+    let mut page = Vaults::new("");
+    let key = disconnect_locked(&mut page);
+    // Heslo k šifrování z dřívějška, na které nové připojení neodkazuje.
+    let old = crate::secrets::vault_slot_key("sync.passphrase", &page.vault("otevreny"), 0);
+    fs::write(page.dir.path().join("store").join(&old), "stare").unwrap();
+    lock(&page, true);
+    page.connect();
+    assert!(page.connections().contains(DAV));
+    let password = crate::secrets::lookup(&key).unwrap();
+    assert_eq!(password.as_deref(), Some("tajne-heslo"));
+    assert!(!in_keyring(&page, &old));
+    let state = fs::read_to_string(page.dir.path().join("ui-state.toml")).unwrap();
+    assert!(!state.contains("sync.pass"), "{state}");
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+}
+
+#[cfg(unix)]
+#[test]
+fn trying_again_unlocks_even_when_the_password_is_missing() {
+    let mut page = Vaults::new("");
+    page.connect();
+    let key = crate::secrets::vault_key("sync.password", &page.vault("otevreny"));
+    fs::remove_file(page.dir.path().join("store").join(&key)).unwrap();
+    lock(&page, false);
+    page.setting(SettingsMessage::Section("vaults"));
+    page.settle();
+    assert!(shows(&page.app, crate::secrets::UNLOCK_HINT));
+    // Samotné hledání chybějícího hesla by o odemčení nepožádalo a karta by zůstala u zámku.
+    lock(&page, true);
+    click(&mut page.app, "Zkusit znovu");
+    page.settle();
+    assert!(shows(&page.app, "Heslo: není uložené"));
+    assert!(!shows(&page.app, "Zkusit znovu"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_with_a_locked_keyring_does_not_blame_the_password() {
+    use super::sync_connections::tests::answering;
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    page.fill(&answering("207 Multi-Status"), "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
+    page.save();
+    fs::write(page.dir.path().join("locked"), "").unwrap();
+    page.send(VaultsMessage::Connect(vault));
+    page.setting(SettingsMessage::Section("vaults"));
+    page.send(VaultsMessage::Test);
+    wait(&mut live, &mut page.app);
+    assert!(shows(
+        &page.app,
+        "Systémová klíčenka je zamčená. Uložené heslo z ní nejde přečíst, odemkni ji a zkus to znovu."
+    ));
+    assert!(shows(
+        &page.app,
+        "Heslo: nejde zjistit, systémová klíčenka je zamčená."
+    ));
+    // Ověření klíčenku odemklo: karta stav hesla hned opraví.
+    fs::write(page.dir.path().join("accept"), "").unwrap();
+    page.send(VaultsMessage::Test);
+    wait(&mut live, &mut page.app);
+    assert!(shows(&page.app, "Připojení funguje."));
+    assert!(shows(&page.app, "Heslo: uložené v klíčence"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sync_run_refreshes_the_password_on_the_card() {
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("[modules]\nsync = true\n");
+    let mut live = Live::new();
+    // Heslo zůstalo čitelně v souboru, klíčenka tehdy nebyla.
+    let tool = crate::secrets::TEST_TOOL.lock().unwrap().take();
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault));
+    // Na portu 1 nic neposlouchá: běh skončí chybou, heslo ale přesune.
+    page.fill("http://127.0.0.1:1/dav", "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
+    page.save();
+    click(&mut page.app, "Uložit čitelně");
+    page.settle();
+    let plain = "Heslo: uložené čitelně v souboru nastavení aplikace";
+    assert!(shows(&page.app, plain));
+    *crate::secrets::TEST_TOOL.lock().unwrap() = tool;
+    let mut run = |page: &mut Vaults| {
+        page.send(VaultsMessage::Sync);
+        assert!(page.app.sync_running());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while page.app.sync_running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            live.send(&mut page.app, Message::Tick(Instant::now()));
+        }
+        page.settle();
+    };
+    run(&mut page);
+    assert!(!page.connections().contains("tajne-heslo"));
+    assert!(!shows(&page.app, plain) && shows(&page.app, "Heslo: uložené v klíčence"));
+    // Zamčená klíčenka není chybějící ani špatné heslo.
+    fs::write(page.dir.path().join("locked"), "").unwrap();
+    run(&mut page);
+    let (status, failed) = page.app.sync_status().unwrap();
+    assert!(failed && status.contains("klíčenka je zamčená"), "{status}");
+}
+
+#[test]
+fn navigation_items_are_as_wide_as_the_search() {
+    use super::focus_ring::stop_id;
+    let (_dir, app) = settings_in("editor");
+    let mut live = Live::new();
+    let mut place = |id| {
+        let bounds = bounds_of(&mut live, &app, id).expect("prvek");
+        (bounds.x, bounds.width)
+    };
+    let search = place(super::settings::search_id());
+    assert_eq!(place(stop_id("nav", "editor")), search);
+    assert_eq!(place(stop_id("nav", "about")), search);
+}
+
+#[cfg(unix)]
+#[test]
+fn dialogs_over_settings_are_in_the_middle() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let other = page.vault("druhy");
+    page.send(VaultsMessage::Forget(other));
+    let mut live = Live::new();
+    let question = live
+        .visible(&page.app, "Odebrat vault „druhy“ ze seznamu?")
+        .expect("dotaz");
+    let confirm = live
+        .visible(&page.app, "Odebrat (Enter)")
+        .expect("tlačítko");
+    let middle = (question.y + confirm.y + confirm.height) / 2.0;
+    assert!((middle - WINDOW.height / 2.0).abs() < 40.0, "{middle}");
+}
+
+#[test]
+fn the_shared_view_explains_that_the_theme_belongs_to_a_vault() {
+    let (dir, mut app) = settings_in("appearance");
+    let note = "Vzhled má každý vault vlastní. Vyber vault v „Platí pro“.";
+    assert!(!shows(&app, note) && !shows(&app, "každý vault zvlášť"));
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(
+        super::settings::Scope::Global,
+    )));
+    assert!(shows(&app, note) && !shows(&app, "každý vault zvlášť"));
+    // Klik na jiný motiv nic neudělá.
+    click(&mut app, "Dark");
+    assert!(!dir.path().join(".samar/theme.toml").exists());
+}
+
+/// Hodnota v textovém poli volby `key`, jak ji okno ukazuje.
+fn field_text(app: &Samar, key: &'static str) -> String {
+    let id = super::settings::field_id(key);
+    let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.view());
+    let mut found = None;
+    let _ = ui.find(|candidate: Candidate<'_>| match candidate {
+        Candidate::TextInput {
+            id: seen, state, ..
+        } if seen == Some(&id) => {
+            found = Some(state.text().to_owned());
+            Some(Target::from(candidate))
+        }
+        _ => None,
+    });
+    found.expect("pole volby")
+}
+
+#[test]
+fn settings_are_operated_without_a_mouse() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    let (dir, mut app) = settings_in("editor");
+    let config = || fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    // Přepínač: mezerník i Enter, fokus na něm zůstane.
+    let wrap = field_id("editor.wrap");
+    live.tab_to(app, &wrap);
+    live.named(app, Named::Space);
+    assert!(config().contains("wrap = false"), "{}", config());
+    assert_eq!(focused(&mut live, app), [Some(wrap.clone())]);
+    live.named(app, Named::Enter);
+    assert!(config().contains("wrap = true"), "{}", config());
+    live.named(app, Named::Space);
+    // Vrácení výchozí hodnoty odkaz odebere, fokus přejde na volbu.
+    live.tab_to(app, &stop_id("reset", "editor.wrap"));
+    live.named(app, Named::Enter);
+    assert!(!config().contains("wrap"), "{}", config());
+    assert_eq!(focused(&mut live, app), [Some(wrap)]);
+    // Šipky na stránce oddíl nepřepnou.
+    live.named(app, Named::ArrowDown);
+    assert_eq!(app.settings.as_ref().unwrap().section, "editor");
+    // V navigaci ano a fokus jde s nimi.
+    live.tab_to(app, &stop_id("nav", "editor"));
+    live.named(app, Named::ArrowDown);
+    assert_eq!(app.settings.as_ref().unwrap().section, "files");
+    assert_eq!(focused(&mut live, app), [Some(stop_id("nav", "files"))]);
+    // Psaní mezery v textovém poli nic nepřepne.
+    let before = config();
+    live.tab_to(app, &field_id("attachments.folder"));
+    let space = iced::keyboard::Key::Character(" ".into());
+    live.key(app, space, Modifiers::empty());
+    let window = app.settings.as_ref().unwrap();
+    assert!(window.drafts["attachments.folder"].contains(' '));
+    assert_eq!(config(), before);
+    // Křížek.
+    live.tab_to(app, &stop_id("close", ""));
+    live.named(app, Named::Enter);
+    assert!(app.settings.is_none());
+}
+
+#[test]
+fn segments_modules_and_shortcuts_work_from_the_keyboard() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    let (dir, mut app) = settings_in("appearance");
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    live.tab_to(app, &field_id("theme.preset"));
+    live.named(app, Named::ArrowRight);
+    let theme = read(".samar/theme.toml");
+    assert!(theme.contains("preset = \"dark\""), "{theme}");
+    live.named(app, Named::ArrowLeft);
+    let theme = read(".samar/theme.toml");
+    assert!(theme.contains("preset = \"default\""), "{theme}");
+
+    // Modul: hlavička rozbalí volby, přepínač ho vypne; segmenty mění šipky.
+    let tasks = super::modules::TASKS;
+    let page = Message::Settings(SettingsMessage::Section(first_group()));
+    live.send(app, page);
+    live.tab_to(app, &stop_id("module", tasks));
+    live.named(app, Named::Space);
+    assert!(app.settings_memory.expanded.contains(tasks));
+    live.tab_to(app, &field_id("tasks.recurrence-position"));
+    live.named(app, Named::ArrowRight);
+    let config = read(".samar/config.toml");
+    assert!(
+        config.contains("recurrence-position = \"below\""),
+        "{config}"
+    );
+    // Vypnutí modulu se závislými se zeptá; Tab a šipky projdou tlačítka dotazu.
+    live.tab_to(app, &stop_id("switch", tasks));
+    live.named(app, Named::Space);
+    assert!(app.prompt.is_some());
+    assert!(
+        focused(&mut live, app).is_empty(),
+        "pod dotazem nic fokus nemá"
+    );
+    live.named(app, Named::Tab);
+    live.named(app, Named::ArrowRight);
+    assert_eq!(focused(&mut live, app).len(), 1);
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none() && app.module_on(tasks), "Zrušit");
+    assert_eq!(focused(&mut live, app), [Some(stop_id("switch", tasks))]);
+    live.named(app, Named::Space);
+    live.named(app, Named::Enter);
+    assert!(app.prompt.is_none() && !app.module_on(tasks), "Vypnout");
+
+    // Enter, který nahrávání spustil, se nenahraje; další stisk ano.
+    live.send(app, Message::Settings(SettingsMessage::Section("keys")));
+    live.tab_to(app, &stop_id("record", "find"));
+    live.named(app, Named::Enter);
+    assert_eq!(app.settings.as_ref().unwrap().recording, Some("find"));
+    let combo = iced::keyboard::Key::Character("k".into());
+    live.key(app, combo, Modifiers::CTRL | Modifiers::SHIFT);
+    let shortcut = app.effective_shortcuts().0.get("find").cloned();
+    assert_eq!(shortcut.as_deref(), Some("Ctrl+Shift+K"));
+}
+
+#[test]
+fn a_focused_control_is_scrolled_into_view() {
+    use std::sync::{Arc, Mutex};
+    /// Prvek s fokusem a posuvná plocha stránky, jak jsou vidět v okně.
+    #[derive(Default)]
+    struct Place {
+        offset: f32,
+        view: iced::Rectangle,
+        found: Arc<Mutex<Option<(iced::Rectangle, iced::Rectangle, f32)>>>,
+    }
+    impl Operation<()> for Place {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            bounds: iced::Rectangle,
+            _content_bounds: iced::Rectangle,
+            translation: iced::Vector,
+            _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+        ) {
+            if id == Some(&super::settings::settings_body_id()) {
+                (self.view, self.offset) = (bounds, translation.y);
+            }
+        }
+        fn focusable(
+            &mut self,
+            _id: Option<&iced::widget::Id>,
+            bounds: iced::Rectangle,
+            state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if state.is_focused() {
+                *self.found.lock().unwrap() = Some((bounds, self.view, self.offset));
+            }
+        }
+    }
+    let (_dir, mut app) = settings_in("keys");
+    let mut live = Live::new();
+    // Zpět z ničeho = poslední prvek stránky, pak je na řadě zase první.
+    let tab = || iced::keyboard::Key::Named(Named::Tab);
+    live.key(&mut app, tab(), Modifiers::SHIFT);
+    let place = Place::default();
+    let found = Arc::clone(&place.found);
+    live.operate(&app, place);
+    let (bounds, view, offset) = found.lock().unwrap().expect("prvek s fokusem");
+    assert!(bounds.y > view.y + view.height, "stránka je delší než okno");
+    let top = bounds.y - offset;
+    assert!(
+        top >= view.y && top + bounds.height <= view.y + view.height,
+        "{bounds:?} {view:?} {offset}"
+    );
+}
+
+#[test]
+fn autosave_delay_is_entered_in_seconds() {
+    use super::settings::field_id;
+    const KEY: &str = "editor.autosave-delay";
+    let (dir, mut app) = settings_in("editor");
+    let config = || fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap_or_default();
+    let mut live = Live::new();
+    let app = &mut app;
+    assert_eq!(field_text(app, KEY), "1");
+    // Šipka v poli = krok 0,5 s.
+    live.tab_to(app, &field_id(KEY));
+    live.named(app, Named::ArrowUp);
+    assert!(config().contains("autosave-delay = 1500"), "{}", config());
+    assert_eq!(field_text(app, KEY), "1,5");
+    live.named(app, Named::ArrowDown);
+    assert!(config().contains("autosave-delay = 1000"), "{}", config());
+    let commit = |live: &mut Live, app: &mut Samar, text: &str| {
+        let draft = SettingsMessage::Draft(KEY, text.to_owned());
+        live.send(app, Message::Settings(draft));
+        live.send(app, Message::Settings(SettingsMessage::Commit(KEY)));
+    };
+    for text in ["2,5", "2.5"] {
+        commit(&mut live, app, "1");
+        commit(&mut live, app, text);
+        assert!(config().contains("autosave-delay = 2500"), "{}", config());
+    }
+    for text in ["0,1", "61", "nula"] {
+        commit(&mut live, app, text);
+        assert!(app.settings.as_ref().unwrap().errors.contains_key(KEY));
+        assert!(config().contains("autosave-delay = 2500"), "{}", config());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_scope_is_chosen_from_the_keyboard_and_escape_only_closes_the_list() {
+    use super::focus_ring::stop_id;
+    use super::settings::Scope;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let app = &mut page.app;
+    live.send(app, Message::Settings(SettingsMessage::Section("general")));
+    let scope = |app: &Samar| app.settings.as_ref().expect("Nastavení").scope.clone();
+    let picker = stop_id("scope", "");
+    live.tab_to(app, &picker);
+    live.named(app, Named::Enter);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Escape);
+    assert_eq!(scope(app), Scope::Vault, "Esc nic nevybere");
+    assert_eq!(focused(&mut live, app), [Some(picker.clone())]);
+    // Tab otevřenou nabídku také jen zavře.
+    live.named(app, Named::Space);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Tab);
+    assert_eq!(scope(app), Scope::Vault);
+    live.tab_to(app, &picker);
+    // Šipka dolů otevře, další vybírají, Enter potvrdí.
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::ArrowDown);
+    live.named(app, Named::Enter);
+    let chosen = scope(app);
+    assert_ne!(chosen, Scope::Vault);
+    live.named(app, Named::Enter);
+    live.named(app, Named::Home);
+    live.named(app, Named::Enter);
+    assert_eq!(scope(app), Scope::Vault);
+    // Zavřená nabídka: Esc už zavře Nastavení.
+    live.named(app, Named::Escape);
+    assert!(app.settings.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_vault_is_connected_and_forgotten_from_the_keyboard() {
+    use super::focus_ring::stop_id;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let vault = page.vault("otevreny");
+    let connect = stop_id("vault-connect", vault.display());
+    live.tab_to(&mut page.app, &connect);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.form_open());
+    let url = super::settings::field_id("vaults.url");
+    assert_eq!(focused(&mut live, &page.app), [Some(url)]);
+    // Esc formulář zavře a fokus vrátí na tlačítko.
+    live.named(&mut page.app, Named::Escape);
+    assert!(!page.form_open());
+    assert_eq!(focused(&mut live, &page.app), [Some(connect.clone())]);
+    live.named(&mut page.app, Named::Enter);
+    page.fill(DAV, "tajne-heslo");
+    let http = stop_id("form", "Povolit nešifrované http://");
+    live.tab_to(&mut page.app, &http);
+    live.named(&mut page.app, Named::Space);
+    live.tab_to(&mut page.app, &stop_id("form", "save"));
+    live.named(&mut page.app, Named::Enter);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while page.app.sync_saving() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        live.send(&mut page.app, Message::Tick(Instant::now()));
+    }
+    assert!(!page.form_open());
+    let saved = page.connections();
+    assert!(
+        saved.contains(DAV) && saved.contains("allow-http = true"),
+        "{saved}"
+    );
+    assert_eq!(focused(&mut live, &page.app), [Some(connect)]);
+
+    // Dotaz: Tab dojde na „Zrušit“ a fokus se vrátí na odkaz, ze kterého vznikl.
+    let other = page.vault("druhy");
+    let forget = stop_id("vault-forget", other.display());
+    live.tab_to(&mut page.app, &forget);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_some());
+    live.named(&mut page.app, Named::Tab);
+    live.named(&mut page.app, Named::Tab);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none() && shows(&page.app, "druhy"));
+    assert_eq!(focused(&mut live, &page.app), [Some(forget)]);
+    // Bez fokusu v dotazu platí Enter jako dřív.
+    live.named(&mut page.app, Named::Enter);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none() && !shows(&page.app, "druhy"));
+}
+
+#[test]
+fn a_click_moves_the_keyboard_focus() {
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let at = live
+        .visible(&app, "Soubory a odkazy")
+        .expect("oddíl")
+        .center();
+    live.click(&mut app, at);
+    let files = super::focus_ring::stop_id("nav", "files");
+    assert_eq!(focused(&mut live, &app), [Some(files.clone())]);
+    assert_eq!(app.settings.as_ref().unwrap().ring.at, Some(files));
+}
+
+/// Meze prvku `id`, který umí mít klávesnici.
+fn bounds_of(live: &mut Live, app: &Samar, id: iced::widget::Id) -> Option<iced::Rectangle> {
+    use std::sync::{Arc, Mutex};
+    struct Find(iced::widget::Id, Arc<Mutex<Option<iced::Rectangle>>>);
+    impl Operation<()> for Find {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+        fn focusable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            bounds: iced::Rectangle,
+            _state: &mut dyn iced::advanced::widget::operation::Focusable,
+        ) {
+            if id == Some(&self.0) {
+                *self.1.lock().unwrap() = Some(bounds);
+            }
+        }
+    }
+    let found = Arc::new(Mutex::new(None));
+    live.operate(app, Find(id, Arc::clone(&found)));
+    let found = found.lock().unwrap();
+    *found
+}
+
+/// Dočká se klíčenky a ověření i s úlohami, které z nich vzejdou.
+fn wait(live: &mut Live, app: &mut Samar) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while (app.keyring_busy() || app.sync_testing()) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        live.send(app, Message::Tick(Instant::now()));
+    }
+    assert!(!app.keyring_busy() && !app.sync_testing());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_focus_stays_with_the_action_on_the_vaults_page() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    use super::sync_connections::tests::answering;
+    use super::vaults::{FormEdit, VaultsMessage};
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    let vault = page.vault("otevreny");
+    let connect = stop_id("vault-connect", vault.display());
+    let (save, test) = (stop_id("form", "save"), stop_id("form", "test"));
+    live.tab_to(&mut page.app, &connect);
+    live.named(&mut page.app, Named::Enter);
+    // Ověření: tlačítko je po dobu běhu zašedlé, fokus mu zůstane.
+    page.fill(&answering("207 Multi-Status"), "tajne-heslo");
+    page.send(VaultsMessage::Edit(FormEdit::AllowHttp(true)));
+    live.tab_to(&mut page.app, &test);
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.sync_testing());
+    assert_eq!(focused(&mut live, &page.app), [Some(test.clone())]);
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    assert!(shows(&page.app, "Připojení funguje."));
+    assert_eq!(focused(&mut live, &page.app), [Some(test.clone())]);
+    // Odmítnuté přihlášení: fokus dostane pole Heslo.
+    page.send(VaultsMessage::Edit(FormEdit::Url(answering(
+        "401 Unauthorized",
+    ))));
+    live.tab_to(&mut page.app, &test);
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    let state = page.app.sync_test_state(&vault);
+    assert!(
+        shows(&page.app, "Server odmítl uživatele nebo heslo."),
+        "{state:?}"
+    );
+    let password = field_id("vaults.password");
+    assert_eq!(focused(&mut live, &page.app), [Some(password)]);
+    // Klíčenka heslo nepřevzala a čitelné uložení uživatel odmítl: fokus na „Uložit“.
+    page.fill(DAV, "tajne-heslo");
+    page.refuse("sync.password");
+    live.tab_to(&mut page.app, &save);
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    assert!(shows(&page.app, "Uložit heslo čitelně do souboru?"));
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.form_open() && page.app.prompt.is_none());
+    assert_eq!(focused(&mut live, &page.app), [Some(save.clone())]);
+    // Uložit, pak odpojit: fokus na „Připojit WebDAV…“ téhož vaultu.
+    fs::remove_file(page.dir.path().join("fail")).unwrap();
+    live.named(&mut page.app, Named::Enter);
+    wait(&mut live, &mut page.app);
+    assert!(!page.form_open());
+    live.tab_to(&mut page.app, &stop_id("vault-disconnect", vault.display()));
+    live.named(&mut page.app, Named::Enter);
+    // Enter by odpojení zrušil, potvrdí ho až tlačítko.
+    live.send(&mut page.app, Message::PromptSubmit);
+    wait(&mut live, &mut page.app);
+    assert!(shows(&page.app, "Připojit WebDAV…"));
+    assert_eq!(focused(&mut live, &page.app), [Some(connect)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn cancel_asks_about_a_changed_form_like_escape() {
+    use super::vaults::VaultsMessage;
+    let mut page = Vaults::new("");
+    let vault = page.vault("otevreny");
+    page.send(VaultsMessage::Connect(vault.clone()));
+    click(&mut page.app, "Zrušit");
+    assert!(!page.form_open() && page.app.prompt.is_none());
+    page.send(VaultsMessage::Connect(vault));
+    page.fill(DAV, "tajne-heslo");
+    page.send(VaultsMessage::Cancel);
+    assert!(page.form_open() && shows(&page.app, "Připojení není uložené"));
+    click(&mut page.app, "Zpět k úpravám");
+    assert!(page.form_open());
+    page.send(VaultsMessage::Cancel);
+    click(&mut page.app, "Zahodit");
+    assert!(!page.form_open());
+}
+
+#[test]
+fn a_click_beside_an_open_list_only_closes_it() {
+    let (_dir, mut app) = settings_in("files");
+    let mut live = Live::new();
+    let label = live.visible(&app, "Nové poznámky").expect("volba");
+    let picker = Point::new(controls_right() - 12.0, label.y + 20.0);
+    let beside = live.visible(&app, "Editor").expect("oddíl").center();
+    live.click(&mut app, picker);
+    let messages = live.click(&mut app, beside);
+    assert!(
+        matches!(
+            messages.as_slice(),
+            [Message::Settings(SettingsMessage::Menu(false))]
+        ),
+        "{messages:?}"
+    );
+    let section = |app: &Samar| app.settings.as_ref().unwrap().section;
+    assert_eq!(section(&app), "files");
+    live.click(&mut app, beside);
+    assert_eq!(section(&app), "editor");
+}
+
+#[test]
+fn a_locked_theme_has_no_stops_and_claims_nothing() {
+    use super::settings::{Scope, field_id};
+    let (_dir, mut app) = settings_in("appearance");
+    click(&mut app, "Dark");
+    assert!(shows(&app, "Změněno oproti výchozí hodnotě."));
+    let mut live = Live::new();
+    live.tab_to(&mut app, &field_id("theme.font.size"));
+    live.send(
+        &mut app,
+        Message::Settings(SettingsMessage::Scope(Scope::Global)),
+    );
+    assert!(!shows(&app, "Změněno oproti výchozí hodnotě."));
+    let mut first = None;
+    for _ in 0..200 {
+        live.named(&mut app, Named::Tab);
+        let now = focused(&mut live, &app);
+        assert_eq!(now.len(), 1, "{now:?}");
+        assert!(!format!("{now:?}").contains("theme."), "{now:?}");
+        match &first {
+            None => first = Some(now),
+            Some(first) if *first == now => return,
+            Some(_) => {}
+        }
+    }
+    panic!("kruh se nezavřel");
+}
+
+#[test]
+fn the_navigation_is_one_stop_with_home_and_end() {
+    use super::focus_ring::stop_id;
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    live.tab_to(&mut app, &stop_id("nav", "editor"));
+    let section = |app: &Samar| app.settings.as_ref().unwrap().section;
+    for (key, expected) in [
+        (Named::End, "about"),
+        (Named::Home, "general"),
+        (Named::ArrowDown, "appearance"),
+        (Named::ArrowUp, "general"),
+        (Named::Enter, "general"),
+    ] {
+        live.named(&mut app, key);
+        assert_eq!(section(&app), expected, "{key:?}");
+        assert_eq!(
+            focused(&mut live, &app),
+            [Some(stop_id("nav", expected))],
+            "{key:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn enter_in_the_search_moves_the_focus_to_the_result() {
+    use super::focus_ring::stop_id;
+    use super::settings::{field_id, search_id};
+    use iced::advanced::widget::operation::focusable::focus;
+    let mut page = Vaults::new("");
+    let mut live = Live::new();
+    for (query, expected) in [
+        ("editor.wrap", field_id("editor.wrap")),
+        ("vaulty", stop_id("vaults", "pick")),
+    ] {
+        page.setting(SettingsMessage::Search(query.into()));
+        live.operate(&page.app, focus::<()>(search_id()));
+        live.named(&mut page.app, Named::Enter);
+        assert!(page.app.settings.as_ref().unwrap().search.is_empty());
+        assert_eq!(focused(&mut live, &page.app), [Some(expected)], "{query}");
+    }
+}
+
+#[test]
+fn an_invalid_value_explains_why_settings_do_not_close() {
+    use super::settings::field_id;
+    use super::settings_view::LEAVE_BLOCKED;
+    const KEY: &str = "editor.autosave-delay";
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let app = &mut app;
+    live.tab_to(app, &field_id(KEY));
+    let draft = |text: &str| Message::Settings(SettingsMessage::Draft(KEY, text.to_owned()));
+    live.send(app, draft("abc"));
+    live.named(app, Named::Escape);
+    assert!(app.settings.is_some());
+    assert_eq!(focused(&mut live, app), [Some(field_id(KEY))]);
+    assert!(shows(app, LEAVE_BLOCKED));
+    assert_eq!(app.settings.as_ref().unwrap().focus, Some(KEY));
+    live.send(app, draft("2"));
+    live.send(app, Message::Settings(SettingsMessage::Commit(KEY)));
+    assert!(!shows(app, LEAVE_BLOCKED));
+    assert_eq!(app.settings.as_ref().unwrap().focus, None);
+    live.named(app, Named::Escape);
+    assert!(app.settings.is_none());
+}
+
+#[test]
+fn the_focus_frame_waits_for_a_key_after_a_click() {
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let quiet = |app: &Samar| app.settings.as_ref().unwrap().ring.quiet;
+    assert!(!quiet(&app));
+    let at = live.visible(&app, "Vzhled").expect("oddíl").center();
+    live.click(&mut app, at);
+    let vzhled = super::focus_ring::stop_id("nav", "appearance");
+    assert_eq!(focused(&mut live, &app), [Some(vzhled)]);
+    assert!(quiet(&app), "po kliku bez rámečku");
+    live.named(&mut app, Named::ArrowDown);
+    assert!(!quiet(&app), "klávesa rámeček ukáže");
+}
+
+#[test]
+fn the_unit_is_in_the_field_until_it_is_edited() {
+    use super::settings::field_id;
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    assert!(live.visible(&app, "1 s").is_some());
+    live.tab_to(&mut app, &field_id("editor.autosave-delay"));
+    assert!(live.visible(&app, "1 s").is_none());
+    assert_eq!(field_text(&app, "editor.autosave-delay"), "1");
+    // Pole s jednotkou i bez ní jsou stejně široká a pod sebou.
+    let place = |live: &mut Live, key| bounds_of(live, &app, field_id(key)).expect("pole");
+    let delay = place(&mut live, "editor.autosave-delay");
+    let indent = place(&mut live, "editor.indent");
+    assert_eq!((delay.x, delay.width), (indent.x, indent.width));
+}
+
+#[test]
+fn a_changed_option_does_not_move_its_control() {
+    use super::settings::field_id;
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    let wrap = field_id("editor.wrap");
+    let before = bounds_of(&mut live, &app, wrap.clone()).expect("přepínač");
+    live.tab_to(&mut app, &wrap);
+    live.named(&mut app, Named::Space);
+    assert!(shows(&app, "Změněno oproti výchozí hodnotě."));
+    assert_eq!(bounds_of(&mut live, &app, wrap), Some(before));
+}
+
+#[test]
+fn the_module_count_fits_with_a_large_font() {
+    let (_dir, mut app) = settings_in("general");
+    let _ = app.update(Message::ToggleModule(super::modules::ModuleToggle {
+        id: super::modules::GRAPH,
+        enable: false,
+    }));
+    for size in [13.0, 18.0, 24.0] {
+        app.theme.font.size = size;
+        let mut seen = 0;
+        with_ui(&mut app, |ui| {
+            let _ = ui.find(|candidate: Candidate<'_>| -> Option<Target> {
+                if let Candidate::Text {
+                    content,
+                    bounds,
+                    visible_bounds,
+                    ..
+                } = candidate
+                    && content.split_once('/').is_some_and(|(on, all)| {
+                        on.parse::<u8>().is_ok() && all.parse::<u8>().is_ok()
+                    })
+                {
+                    let visible = visible_bounds.expect("počet je vidět");
+                    assert!((visible.width - bounds.width).abs() < 0.1, "písmo {size}");
+                    seen += 1;
+                }
+                None
+            });
+        });
+        assert!(seen > 0, "písmo {size}");
+    }
+}
+
+const SAVED: &str = "Uložené v klíčence. Ponech prázdné, pokud ho nechceš měnit.";
+
+#[cfg(unix)]
+#[test]
+fn a_saved_token_is_told_and_deleted_only_on_request() {
+    use super::focus_ring::stop_id;
+    use super::settings::field_id;
+    const DELETE: &str = "Smazat uložený token";
+    let mut page = Vaults::new("[jira]\nurl = \"https://jira.example.com\"\n");
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = page.app.update(Message::ToggleModule(toggle));
+    let mut live = Live::new();
+    let stored = || crate::secrets::lookup("jira.token").unwrap();
+    // Klíčenka se ptá na pozadí, okno mezitím nestojí.
+    page.hold(true);
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    assert!(shows(&page.app, "Zjišťuji…") && !shows(&page.app, DELETE));
+    page.hold(false);
+    page.settle();
+    assert!(shows(&page.app, "Není uložené.") && !shows(&page.app, DELETE));
+    page.setting(SettingsMessage::Draft("jira.token", "tajny-token".into()));
+    page.setting(SettingsMessage::Commit("jira.token"));
+    page.settle();
+    // Potvrzení je u pole, ne ve stavovém řádku pod oknem.
+    assert!(shows(&page.app, SAVED));
+    assert_eq!(page.app.message(), "");
+    // Prázdné pole ukazuje zástupný text.
+    assert_eq!(
+        field_text(&page.app, "jira.token"),
+        "uložené, ponech prázdné"
+    );
+    // Napsaný a smazaný znak: Enter ani odchod z pole token nesmaže.
+    for leave in [
+        SettingsMessage::Commit("jira.token"),
+        SettingsMessage::Blur("jira.token"),
+        SettingsMessage::Section("general"),
+    ] {
+        page.setting(SettingsMessage::Draft("jira.token", "x".into()));
+        page.setting(SettingsMessage::Draft("jira.token", String::new()));
+        page.setting(leave);
+        page.settle();
+        assert_eq!(stored().as_deref(), Some("tajny-token"));
+        assert!(page.app.settings.as_ref().unwrap().drafts.is_empty());
+    }
+    // Mazání z klávesnice: Enter v dotazu ruší.
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    let delete = stop_id("reset", "jira.token");
+    live.tab_to(&mut page.app, &delete);
+    live.named(&mut page.app, Named::Enter);
+    assert!(shows(&page.app, "Smazat uložený token?") && shows(&page.app, "Zrušit (Enter)"));
+    live.named(&mut page.app, Named::Enter);
+    assert!(page.app.prompt.is_none());
+    page.settle();
+    assert_eq!(stored().as_deref(), Some("tajny-token"));
+    assert_eq!(focused(&mut live, &page.app), [Some(delete)]);
+    live.named(&mut page.app, Named::Enter);
+    live.send(&mut page.app, Message::PromptSubmit);
+    wait(&mut live, &mut page.app);
+    assert_eq!(stored(), None);
+    assert!(shows(&page.app, "Není uložené.") && !shows(&page.app, DELETE));
+    assert_eq!(
+        focused(&mut live, &page.app),
+        [Some(field_id("jira.token"))]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_token_the_keyring_did_not_delete_is_told_at_the_field() {
+    let mut page = Vaults::new("[jira]\ntoken = \"stary-token\"\n");
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = page.app.update(Message::ToggleModule(toggle));
+    let config =
+        |page: &Vaults| fs::read_to_string(page.dir.path().join("config/config.toml")).unwrap();
+    page.setting(SettingsMessage::Section(super::modules::JIRA));
+    page.settle();
+    // Čitelná hodnota ze souboru se neukazuje, jen se řekne, kde je.
+    // Prázdné pole ukazuje zástupný text.
+    assert_eq!(
+        field_text(&page.app, "jira.token"),
+        "uložené, ponech prázdné"
+    );
+    assert!(shows(
+        &page.app,
+        "Uložené čitelně v globálním config.toml. Ponech prázdné, pokud ho nechceš měnit."
+    ));
+    // Klíčenka neběží.
+    let tool = page.dir.path().join("secret-tool");
+    let works = fs::read_to_string(&tool).unwrap();
+    fs::write(
+        &tool,
+        "#!/bin/sh\necho 'Cannot autolaunch D-Bus without X11' >&2\nexit 1\n",
+    )
+    .unwrap();
+    click(&mut page.app, "Smazat uložený token");
+    click(&mut page.app, "Smazat");
+    page.settle();
+    assert!(!config(&page).contains("stary-token"));
+    assert!(shows(
+        &page.app,
+        "Ze souboru je hodnota smazaná. V klíčence ale mohla zůstat: systémová klíčenka neběží."
+    ));
+    assert!(shows(
+        &page.app,
+        "Nejde zjistit, systémová klíčenka neběží."
+    ));
+    // Klíčenka zase běží a token v ní je.
+    fs::write(&tool, works).unwrap();
+    crate::secrets::store("jira.token", "token", "tajny-token").unwrap();
+    click(&mut page.app, "Zjistit znovu");
+    page.settle();
+    assert!(shows(&page.app, SAVED));
+    // Zamčená: řekne to, a po odemčení je stav znovu vidět.
+    lock(&page, false);
+    click(&mut page.app, "Smazat uložený token");
+    click(&mut page.app, "Smazat");
+    page.settle();
+    assert!(shows(
+        &page.app,
+        "Hodnota v klíčence zůstala, protože klíčenka je zamčená. Odemkni ji a zkus to znovu."
+    ));
+    lock(&page, true);
+    click(&mut page.app, "Odemknout klíčenku");
+    page.settle();
+    assert!(shows(&page.app, SAVED));
+}
+
+#[test]
+fn copying_a_path_is_confirmed_by_its_link() {
+    use super::settings::COPIED_FOR;
+    let (_dir, mut app) = settings_in("about");
+    click(&mut app, "Kopírovat cestu");
+    assert!(shows(&app, "Zkopírováno"));
+    assert_eq!(app.message(), "", "stavový řádek pod oknem není vidět");
+    let later = Instant::now() + COPIED_FOR;
+    let _ = app.update(Message::Tick(later));
+    assert!(!shows(&app, "Zkopírováno") && shows(&app, "Kopírovat cestu"));
+    // Mimo Nastavení to řekne stavový řádek.
+    app.close_settings();
+    let _ = app.update(Message::CopyPath("/projekty/a.md".into()));
+    assert_eq!(app.message(), "Cesta zkopírována: /projekty/a.md");
+}
+
+#[test]
+fn messages_are_shown_inside_the_settings_dialog() {
+    use super::focus_ring::stop_id;
+    let (_dir, mut app) = settings_in("editor");
+    let mut live = Live::new();
+    app.notice = Some("Něco se nepovedlo.".into());
+    app.inform("Něco se povedlo.");
+    // Hlavní okno pod dialogem ukazuje totéž, řádek dialogu má vlastní křížek.
+    let close = stop_id("notice", "close");
+    assert!(bounds_of(&mut live, &app, close.clone()).is_some());
+    live.tab_to(&mut app, &close);
+    live.named(&mut app, Named::Enter);
+    assert!(app.notice.is_none() && !shows(&app, "Něco se nepovedlo."));
+    assert!(bounds_of(&mut live, &app, close).is_none());
+    assert_eq!(focused(&mut live, &app).len(), 1, "fokus se neztratí");
+}
+
+#[test]
+fn a_broken_theme_file_is_one_czech_sentence_shown_once() {
+    use samar_core::settings::Value;
+    const SENTENCE: &str = "Motiv se nepodařilo načíst: chyba v theme.toml na řádku 1.";
+    let count = |app: &Samar| {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let counter = std::sync::Arc::clone(&seen);
+        let window = app.settings.as_ref().expect("otevřené Nastavení");
+        let mut ui = Simulator::with_size(Settings::default(), WINDOW, app.settings_view(window));
+        let _ = ui.find(move |candidate: Candidate<'_>| -> Option<Target> {
+            if let Candidate::Text { content, .. } = candidate {
+                assert!(!content.contains("TOML parse error"), "{content}");
+                if content == SENTENCE {
+                    *counter.lock().unwrap() += 1;
+                }
+            }
+            None
+        });
+        let count: usize = *seen.lock().unwrap();
+        count
+    };
+    let (dir, mut app) = settings_in("appearance");
+    let file = dir.path().join(".samar/theme.toml");
+    let reload = |app: &mut Samar| {
+        let theme = samar_theme::Theme::load_or_default(&file).map_err(|e| e.to_string());
+        let _ = app.update(Message::ThemeReloaded(theme));
+    };
+    fs::write(&file, "[colors\n").unwrap();
+    reload(&mut app);
+    assert_eq!(count(&app), 1, "ve stavovém řádku dialogu");
+    // Změna motivu rozbitý soubor nepřepíše: chyba je u volby a dole se neopakuje.
+    let set = SettingsMessage::Set("theme.preset", Value::Text("dark".into()));
+    let _ = app.update(Message::Settings(set));
+    let window = app.settings.as_ref().unwrap();
+    assert!(window.errors["theme.preset"].starts_with(SENTENCE));
+    assert_eq!(count(&app), 1, "jen u volby");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "[colors\n");
+    // Oprava souboru chybu odebere i u volby.
+    fs::write(&file, "").unwrap();
+    reload(&mut app);
+    assert_eq!(count(&app), 0);
+    assert!(app.settings.as_ref().unwrap().errors.is_empty());
 }

@@ -58,6 +58,11 @@ impl Samar {
             .is_some_and(crate::workspace::Workspace::deletes_directly)
     }
 
+    /// Co udělá Enter v otevřeném dotazu (`None` = dotaz není, nebo má vlastní ovládání).
+    pub(crate) fn prompt_enter(&self) -> Option<super::PromptEnter> {
+        self.prompt.as_ref()?.enter(self.deletes_directly())
+    }
+
     /// Hláška o smazání do koše s tlačítkem „Zpět“; vydrží déle než běžná informace. Při přímém
     /// mazání je to běžná informace bez „Zpět“, není odkud vracet.
     pub(crate) fn inform_trashed(&mut self, path: &str) {
@@ -100,10 +105,13 @@ impl Samar {
         }
     }
 
-    /// Skryje informaci, které vypršel čas.
+    /// Skryje informaci a potvrzení kopírování v Nastavení, kterým vypršel čas.
     pub(super) fn expire_info(&mut self, now: Instant) {
         if self.info.as_ref().is_some_and(|info| now >= info.until) {
             self.info = None;
+        }
+        if let Some(window) = &mut self.settings {
+            window.copied.take_if(|(_, until)| now >= *until);
         }
     }
 
@@ -143,7 +151,7 @@ impl Samar {
     }
 
     /// Text na jeden řádek; delší se zkrátí a celý je v tooltipu. Na úzkém displeji celý text.
-    fn one_line(
+    pub(crate) fn one_line(
         &self,
         message: &str,
         color: iced::Color,
@@ -159,7 +167,7 @@ impl Samar {
                 .into();
         }
         let line = message.lines().next().unwrap_or_default();
-        let short = shorten(line);
+        let short = shorten(line, MAX_CHARS);
         let label = text(short.clone())
             .font(font)
             .size(size)
@@ -168,17 +176,38 @@ impl Samar {
         if short == message {
             label.into()
         } else {
-            self.with_tip(label, message.to_owned())
+            self.with_bubble(label, message.to_owned(), None)
         }
     }
 }
 
-/// Zkrátí text na [`MAX_CHARS`] znaků s výpustkou.
-fn shorten(line: &str) -> String {
-    if line.chars().count() <= MAX_CHARS {
+/// Spojí hlášky do jedné: nejdřív všechny věty (první řádky), pod ně podrobnosti.
+pub(super) fn join_messages<'a>(messages: impl IntoIterator<Item = &'a str>) -> String {
+    let mut sentences = Vec::new();
+    let mut details = Vec::new();
+    for message in messages {
+        match message.split_once('\n') {
+            Some((sentence, detail)) => {
+                sentences.push(sentence);
+                details.push(detail);
+            }
+            None => sentences.push(message),
+        }
+    }
+    let mut joined = sentences.join(" ");
+    for detail in details {
+        joined.push('\n');
+        joined.push_str(detail);
+    }
+    joined
+}
+
+/// Zkrátí text na `max` znaků s výpustkou.
+pub(super) fn shorten(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
         return line.to_owned();
     }
-    let mut short: String = line.chars().take(MAX_CHARS - 1).collect();
+    let mut short: String = line.chars().take(max.saturating_sub(1)).collect();
     short.push('…');
     short
 }
@@ -203,10 +232,19 @@ mod tests {
     }
 
     #[test]
+    fn joined_messages_start_with_sentences_and_keep_details_below() {
+        assert_eq!(join_messages(["První.", "Druhá."]), "První. Druhá.");
+        assert_eq!(
+            join_messages(["První.\ncesta\nvýpis", "Druhá.", "Třetí.\njiný"]),
+            "První. Druhá. Třetí.\ncesta\nvýpis\njiný"
+        );
+    }
+
+    #[test]
     fn long_messages_are_shortened_to_one_line() {
-        assert_eq!(shorten("krátká"), "krátká");
+        assert_eq!(shorten("krátká", MAX_CHARS), "krátká");
         let long = "x".repeat(200);
-        let short = shorten(&long);
+        let short = shorten(&long, MAX_CHARS);
         assert_eq!(short.chars().count(), MAX_CHARS);
         assert!(short.ends_with('…'));
     }

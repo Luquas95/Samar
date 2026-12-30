@@ -27,7 +27,7 @@ pub const SECTIONS: [(&str, &str); 7] = [
     ("appearance", "Vzhled"),
     ("home", "Plocha Domů"),
     ("editor", "Editor"),
-    ("files", "Soubory a vault"),
+    ("files", "Soubory a odkazy"),
     ("keys", "Zkratky"),
     ("about", "O aplikaci"),
 ];
@@ -250,10 +250,10 @@ pub fn core_schema() -> Vec<Setting> {
         },
         line_numbers_setting(),
         Setting {
-            key: "editor.autosave-delay",
+            key: AUTOSAVE_DELAY,
             section: "editor",
             label: "Automatické uložení",
-            description: "Za kolik milisekund po poslední úpravě se poznámka uloží (200–60000).",
+            description: "Za kolik sekund po poslední úpravě se poznámka uloží.",
             kind: Kind::Int {
                 min: 200,
                 max: 60_000,
@@ -263,7 +263,7 @@ pub fn core_schema() -> Vec<Setting> {
         Setting {
             key: "theme.preset",
             section: "appearance",
-            label: "Téma",
+            label: "Motiv",
             description: "Barvy rozhraní i poznámek; vlastní barvy níže je přepíšou. „Podle systému“ střídá Default a Dark. Zapisuje se do theme.toml vaultu.",
             kind: Kind::Choice(samar_theme::PRESETS),
             default: Value::Text("default".to_owned()),
@@ -296,7 +296,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.colors.accent",
             section: "appearance",
             label: "Barva zvýraznění",
-            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle tématu).",
+            description: "Aktivní prvky, odkazy a kurzor, zápis #rrggbb (prázdné = podle motivu).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -304,7 +304,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.colors.fg",
             section: "appearance",
             label: "Barva textu",
-            description: "Zápis #rrggbb (prázdné = podle tématu).",
+            description: "Zápis #rrggbb (prázdné = podle motivu).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -312,7 +312,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "theme.colors.bg",
             section: "appearance",
             label: "Barva pozadí",
-            description: "Zápis #rrggbb (prázdné = podle tématu).",
+            description: "Zápis #rrggbb (prázdné = podle motivu).",
             kind: Kind::Text,
             default: Value::Text(String::new()),
         },
@@ -328,7 +328,7 @@ pub fn core_schema() -> Vec<Setting> {
             key: "formatting.default-highlight",
             section: "appearance",
             label: "Barva ==zvýraznění==",
-            description: "Barva z palety tématu pro zvýraznění bez vlastní barvy.",
+            description: "Barva z palety motivu pro zvýraznění bez vlastní barvy.",
             kind: Kind::Choice(HIGHLIGHTS),
             default: Value::Text("yellow".to_owned()),
         },
@@ -336,6 +336,143 @@ pub fn core_schema() -> Vec<Setting> {
     // Volby vzhledu v pohybu (ADR 0057).
     schema.extend(look_settings());
     schema
+}
+
+/// Klíč prodlevy automatického uložení. V `config.toml` je v milisekundách, zadává se
+/// v sekundách ([`display_unit`]).
+pub const AUTOSAVE_DELAY: &str = "editor.autosave-delay";
+
+/// V čem se číselná volba ukazuje a zadává. Uložený formát se nemění.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
+    /// Kolik uložených jednotek je jedna zobrazená (mocnina deseti; 1 = bez přepočtu).
+    pub scale: i64,
+    /// Přípona za číslem.
+    pub suffix: &'static str,
+    /// Krok v uložených jednotkách; `None` = podle rozsahu volby.
+    pub step: Option<i64>,
+}
+
+const SECONDS: Unit = Unit {
+    scale: 1000,
+    suffix: "s",
+    step: Some(500),
+};
+const MINUTES: Unit = Unit {
+    scale: 1,
+    suffix: "min",
+    step: None,
+};
+const PIXELS: Unit = Unit {
+    scale: 1,
+    suffix: "px",
+    step: None,
+};
+const MILLISECONDS: Unit = Unit {
+    scale: 1,
+    suffix: "ms",
+    step: None,
+};
+
+/// Zobrazovací jednotka volby `key`; `None` = holé číslo.
+pub fn display_unit(key: &str) -> Option<Unit> {
+    match key {
+        AUTOSAVE_DELAY => Some(SECONDS),
+        "history.interval"
+        | "pomodoro.work"
+        | "pomodoro.short-break"
+        | "pomodoro.long-break"
+        | "sync.interval" => Some(MINUTES),
+        "editor.line-width" | "theme.font.size" | "reader.font-size" => Some(PIXELS),
+        TIP_DELAY | "links.preview-delay" => Some(MILLISECONDS),
+        _ => None,
+    }
+}
+
+impl Unit {
+    /// Počet desetinných míst, která jde uložit.
+    fn digits(self) -> usize {
+        self.scale.max(1).ilog10() as usize
+    }
+
+    /// Číslo v zobrazené jednotce bez přípony: 1500 → „1,5“.
+    pub fn number(self, value: i64) -> String {
+        let scale = self.scale.max(1).unsigned_abs();
+        let sign = if value < 0 { "-" } else { "" };
+        let (whole, rest) = (value.unsigned_abs() / scale, value.unsigned_abs() % scale);
+        if rest == 0 {
+            return format!("{sign}{whole}");
+        }
+        let rest = format!("{rest:0width$}", width = self.digits());
+        format!("{sign}{whole},{}", rest.trim_end_matches('0'))
+    }
+
+    /// Číslo s příponou: 1500 → „1,5 s“.
+    pub fn text(self, value: i64) -> String {
+        format!("{} {}", self.number(value), self.suffix)
+    }
+
+    /// Uložená hodnota z textu v zobrazené jednotce, s desetinnou čárkou nebo tečkou a případnou
+    /// příponou. `None` = není to číslo, nebo má víc desetinných míst, než jde uložit.
+    pub fn parse(self, text: &str) -> Option<i64> {
+        let text = text.trim();
+        let text = text.strip_suffix(self.suffix).unwrap_or(text).trim();
+        let (negative, text) = match text.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (whole, rest) = text.split_once([',', '.']).unwrap_or((text, ""));
+        let numeric = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        let rest = rest.trim_end_matches('0');
+        if whole.is_empty() || !numeric(whole) || !numeric(rest) || rest.len() > self.digits() {
+            return None;
+        }
+        let rest: i64 = format!("{rest:0<width$}0", width = self.digits())
+            .parse::<i64>()
+            .ok()?
+            / 10;
+        let value = whole
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(self.scale)?
+            .checked_add(rest)?;
+        Some(if negative { -value } else { value })
+    }
+}
+
+/// Text hodnoty do pole volby, bez přípony jednotky.
+pub fn input_text(setting: &Setting, value: &Value) -> String {
+    match (display_unit(setting.key), value) {
+        (Some(unit), Value::Int(value)) => unit.number(*value),
+        _ => value.as_text(),
+    }
+}
+
+/// Hodnota volby z textu v poli ([`input_text`]); `Err` = chyba pro uživatele. Volbu jmenuje
+/// popiskem, ne klíčem: ten uživatel okna Nastavení nezná.
+pub fn parse_input(setting: &Setting, text: &str) -> Result<Value, String> {
+    let label = setting.label;
+    let Kind::Int { min, max } = setting.kind else {
+        return setting
+            .parse_input(text)
+            .map_err(|_| format!("{label}: tuhle hodnotu nejde použít."));
+    };
+    let unit = display_unit(setting.key);
+    let value = match unit {
+        Some(unit) => unit.parse(text),
+        None => text.trim().parse().ok(),
+    };
+    value
+        .filter(|value| (min..=max).contains(value))
+        .map(Value::Int)
+        .ok_or_else(|| match unit {
+            Some(unit) => format!(
+                "{label} musí být od {} do {}.",
+                unit.number(min),
+                unit.text(max)
+            ),
+            None => format!("{label} musí být číslo od {min} do {max}."),
+        })
 }
 
 /// Klíč volby „Omezit animace“.
@@ -355,7 +492,7 @@ pub fn look_settings() -> [Setting; 3] {
             key: REDUCE_MOTION,
             section: "appearance",
             label: "Omezit animace",
-            description: "Vypne animace rozhraní a pohyblivé efekty tématu UFO (záře a hvězdy zůstanou bez pohybu). Omezení pohybu v systému platí i bez této volby.",
+            description: "Vypne animace rozhraní a pohyblivé efekty motivu UFO (záře a hvězdy zůstanou bez pohybu). Omezení pohybu v systému platí i bez této volby.",
             kind: Kind::Bool,
             default: Value::Bool(false),
         },
@@ -768,8 +905,8 @@ pub fn html_theme_setting() -> Setting {
     Setting {
         key: "export.html-theme",
         section: EXPORT,
-        label: "HTML v barvách tématu",
-        description: "Export do HTML použije barvy aktuálního tématu; vypnuto = černý text na bílé. PDF a tisk jsou vždy papírové.",
+        label: "HTML v barvách motivu",
+        description: "Export do HTML použije barvy aktuálního motivu; vypnuto = černý text na bílé. PDF a tisk jsou vždy papírové.",
         kind: Kind::Bool,
         default: Value::Bool(false),
     }
@@ -822,21 +959,21 @@ fn time_settings() -> Vec<Setting> {
     for (key, label, description, max, default) in [
         (
             "pomodoro.work",
-            "Práce (min)",
+            "Práce",
             "Délka pracovní fáze Pomodora.",
             240,
             25,
         ),
         (
             "pomodoro.short-break",
-            "Krátká přestávka (min)",
+            "Krátká přestávka",
             "Délka krátké přestávky.",
             240,
             5,
         ),
         (
             "pomodoro.long-break",
-            "Dlouhá přestávka (min)",
+            "Dlouhá přestávka",
             "Délka dlouhé přestávky.",
             240,
             15,
@@ -875,7 +1012,7 @@ fn link_preview_settings() -> Vec<Setting> {
     vec![Setting {
         key: "links.preview-delay",
         section: LINK_PREVIEW,
-        label: "Prodleva náhledu (ms)",
+        label: "Prodleva náhledu",
         description: "Jak dlouho držet myš nad odkazem, než se ukáže náhled.",
         kind: Kind::Int {
             min: 100,
@@ -1034,7 +1171,7 @@ fn history_settings() -> Vec<Setting> {
         Setting {
             key: "history.interval",
             section: HISTORY,
-            label: "Odstup verzí (min)",
+            label: "Odstup verzí",
             description: "Nejkratší odstup dvou uložených verzí jedné poznámky.",
             kind: Kind::Int { min: 1, max: 1440 },
             default: Value::Int(5),
@@ -1093,6 +1230,101 @@ mod tests {
                 .any(|s| s.key == "tasks.done-date")
         );
         assert!(module_settings("neznámý").is_empty());
+    }
+
+    #[test]
+    fn autosave_delay_is_shown_in_seconds_and_stored_in_milliseconds() {
+        let schema = full_schema();
+        let delay = schema
+            .iter()
+            .find(|s| s.key == AUTOSAVE_DELAY)
+            .expect("volba");
+        assert_eq!(
+            delay.kind,
+            Kind::Int {
+                min: 200,
+                max: 60_000
+            }
+        );
+        assert_eq!(delay.default, Value::Int(1000));
+        for (value, text) in [(1000, "1"), (500, "0,5"), (200, "0,2"), (1050, "1,05")] {
+            assert_eq!(input_text(delay, &Value::Int(value)), text);
+            assert_eq!(parse_input(delay, text), Ok(Value::Int(value)));
+        }
+        assert_eq!(SECONDS.text(60_000), "60 s");
+        for text in ["2,5", "2.5", " 2,50 ", "2,5 s"] {
+            assert_eq!(parse_input(delay, text), Ok(Value::Int(2500)), "{text}");
+        }
+        // Mimo rozsah, moc desetinných míst a nesmysly.
+        for text in [
+            "0,1",
+            "61",
+            "1000",
+            "-1",
+            "1,2345",
+            "",
+            ",",
+            "1,",
+            "1,-5",
+            "abc",
+            "1,2,3",
+            "99999999999999999999",
+        ] {
+            let result = parse_input(delay, text);
+            assert_eq!(result.is_err(), text != "1,", "{text}: {result:?}");
+        }
+        let error = parse_input(delay, "61").expect_err("mimo rozsah");
+        assert_eq!(error, "Automatické uložení musí být od 0,2 do 60 s.");
+    }
+
+    #[test]
+    fn invalid_numbers_are_explained_by_the_label_without_the_key() {
+        let schema = full_schema();
+        let indent = schema
+            .iter()
+            .find(|s| s.key == "editor.indent")
+            .expect("volba");
+        for text in ["99999", "-1", "nula", ""] {
+            let error = parse_input(indent, text).expect_err(text);
+            assert_eq!(error, "Odsazení musí být číslo od 0 do 8.");
+        }
+        assert_eq!(parse_input(indent, " 4 "), Ok(Value::Int(4)));
+        for setting in schema
+            .iter()
+            .filter(|s| matches!(s.kind, Kind::Int { .. } | Kind::Choice(_)))
+        {
+            let error = parse_input(setting, "nesmysl").expect_err(setting.key);
+            assert!(error.starts_with(setting.label), "{error}");
+            assert!(!error.contains(setting.key), "{error}");
+        }
+    }
+
+    #[test]
+    fn minutes_and_pixels_only_get_a_suffix() {
+        let schema = full_schema();
+        for key in [
+            "history.interval",
+            "pomodoro.work",
+            "pomodoro.short-break",
+            "pomodoro.long-break",
+        ] {
+            let setting = schema.iter().find(|s| s.key == key).expect(key);
+            let unit = display_unit(key).expect(key);
+            assert_eq!((unit.scale, unit.text(25)), (1, "25 min".to_owned()));
+            assert_eq!(parse_input(setting, "25"), Ok(Value::Int(25)));
+            assert!(parse_input(setting, "2,5").is_err());
+        }
+        assert_eq!(display_unit("pomodoro.long-break-every"), None);
+        for (key, text) in [
+            ("editor.line-width", "13 px"),
+            ("theme.font.size", "13 px"),
+            ("reader.font-size", "13 px"),
+            ("links.preview-delay", "13 ms"),
+            (TIP_DELAY, "13 ms"),
+        ] {
+            assert!(schema.iter().any(|s| s.key == key), "{key}");
+            assert_eq!(display_unit(key).expect(key).text(13), text, "{key}");
+        }
     }
 
     #[test]

@@ -28,7 +28,7 @@ class SettingsModelTest {
     @Test
     fun sectionsFollowCoreOrderWithoutKeysAndLists() {
         assertEquals(
-            listOf("general" to "Obecné", "appearance" to "Vzhled", "home" to "Plocha Domů", "editor" to "Editor", "files" to "Soubory a vault", "about" to "O aplikaci"),
+            listOf("general" to "Obecné", "appearance" to "Vzhled", "home" to "Plocha Domů", "editor" to "Editor", "files" to "Soubory a odkazy", "about" to "O aplikaci"),
             AndroidSettings.sections(schema),
         )
     }
@@ -98,6 +98,20 @@ class SettingsModelTest {
     }
 
     @Test
+    fun autosaveDelayIsShownInSeconds() {
+        val delay = schema.settings.first { it.key == "editor.autosave-delay" }.copy(unit = "s", unitScale = 1000, step = 500)
+        assertEquals(500L, stepOf(delay))
+        assertEquals("1", shownNumber(delay, 1000))
+        assertEquals("0,5 s", shownWithUnit(delay, 500))
+        assertEquals("60 s", shownWithUnit(delay, 60000))
+        assertEquals(OptionInput.Valid(JsonPrimitive(2500L)), parseOption(delay, "2,5"))
+        assertEquals(OptionInput.Valid(JsonPrimitive(2500L)), parseOption(delay, " 2.5 "))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "0,1"))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "61"))
+        assertEquals(OptionInput.OutOfRange(200, 60000), parseOption(delay, "1,2345"))
+    }
+
+    @Test
     fun searchMatchesLabelDescriptionAndKey() {
         assertEquals(listOf("editor.wrap"), searchSettings("ZALAMOVÁNÍ", schema, TestSchema.modules).settings.map { it.key })
         assertEquals(listOf("editor.wrap"), searchSettings("řádky se", schema, TestSchema.modules).settings.map { it.key })
@@ -131,7 +145,7 @@ class SettingsModelTest {
 
     @Test
     fun titlesComeFromSchemaAndModules() {
-        assertEquals("Soubory a vault", sectionTitle("files", schema, TestSchema.modules, "Všechny moduly"))
+        assertEquals("Soubory a odkazy", sectionTitle("files", schema, TestSchema.modules, "Všechny moduly"))
         assertEquals("Úkoly", sectionTitle(ModuleIds.TASKS, schema, TestSchema.modules, "Všechny moduly"))
         assertEquals("Všechny moduly", sectionTitle(AndroidSettings.ALL_MODULES, schema, TestSchema.modules, "Všechny moduly"))
     }

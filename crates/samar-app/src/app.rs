@@ -20,6 +20,8 @@ use crate::fonts::{self, Resolved, SystemFonts};
 use crate::workspace::{Resolution, Saved, SplitDirection, Workspace};
 use crate::{icon, style};
 
+use keyring::PlainAnswer;
+
 mod attachments;
 mod bars;
 mod board;
@@ -35,6 +37,7 @@ mod editor_menu;
 mod export;
 mod extensions;
 mod find;
+mod focus_ring;
 mod format;
 mod gpu;
 mod graph;
@@ -43,6 +46,8 @@ mod home_view;
 mod importer;
 mod integrations;
 mod integrations_view;
+mod keyring;
+mod keyring_cleanup;
 pub(crate) mod keys;
 mod links;
 pub(crate) mod look;
@@ -65,6 +70,7 @@ mod shifted;
 pub(crate) mod sidebar;
 mod spell;
 mod sync;
+mod sync_connections;
 mod table;
 mod task_dialog;
 mod tasks;
@@ -77,7 +83,9 @@ mod touch_bar;
 pub(crate) mod tree;
 #[cfg(test)]
 mod ui_flows;
+mod unit_field;
 mod vault_replace;
+mod vaults;
 mod views;
 mod welcome;
 mod zoom;
@@ -196,6 +204,10 @@ pub(crate) enum Message {
     PromptInput(String),
     PromptSubmit,
     PromptCancel,
+    /// „Zkusit znovu“ v dotazu na zamčenou klíčenku.
+    PromptRetry,
+    /// Zkopíruje cestu do schránky.
+    CopyPath(String),
     SetIcon(String, Option<String>),
     SetColor(String, Option<String>),
     /// Stisk levého tlačítka na řádku stromu: začátek tažení nebo kliknutí.
@@ -486,9 +498,89 @@ pub(crate) enum Prompt {
         id: &'static str,
         name: String,
         dependents: Vec<String>,
+        /// Jiný vault zvolený v Nastavení; `None` = otevřený.
+        vault: Option<PathBuf>,
+    },
+    /// Odebrání vaultu ze seznamu známých (Nastavení → Vaulty).
+    ConfirmForgetVault {
+        path: PathBuf,
+    },
+    /// Odpojení vaultu od WebDAV (Nastavení → Vaulty).
+    ConfirmDisconnect {
+        path: PathBuf,
+    },
+    /// Klíčenka není dostupná: smí se heslo připojení vaultu uložit čitelně do `sync.toml`?
+    PlainPassword {
+        path: PathBuf,
+        /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
+        locked: bool,
+    },
+    /// Klíčenka nepřevzala tajnou volbu Nastavení: smí se uložit čitelně do globálního
+    /// `config.toml`?
+    PlainOption {
+        key: &'static str,
+        /// Klíčenka je jen zamčená: hlavní akce je zkusit to znovu.
+        locked: bool,
+    },
+    /// Smazání uložené tajné volby Nastavení z klíčenky i ze souboru.
+    ConfirmDeleteOption {
+        key: &'static str,
+    },
+    /// Rozepsané údaje v Nastavení, které by akce `next` zahodila.
+    UnsavedSettings {
+        what: settings::Unsaved,
+        next: settings::After,
     },
     /// Hledat a nahradit ve vaultu (dotaz, náhrada, volby).
     VaultReplace(vault_replace::VaultReplace),
+}
+
+/// Co udělá Enter v dotazu s tlačítky.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PromptEnter {
+    Confirm,
+    Cancel,
+    /// Zkusí znovu klíčenku.
+    Retry,
+}
+
+impl Prompt {
+    /// Co udělá Enter v dotazu s tlačítky. Nevratnou akci (mazání bez koše i při synchronizaci,
+    /// odpojení se smazáním uložených hesel, smazání tajné volby, čitelné heslo, zavření bez uložení) Enter nikdy
+    /// nepotvrdí. `direct` = maže se bez koše. `None` = dialog s vlastním ovládáním.
+    fn enter(&self, direct: bool) -> Option<PromptEnter> {
+        let confirm_if = |safe: bool| {
+            Some(if safe {
+                PromptEnter::Confirm
+            } else {
+                PromptEnter::Cancel
+            })
+        };
+        match self {
+            // Hromadné operace jde vrátit, i smazaný zdroj sloučení.
+            Self::ConfirmBulk { .. }
+            | Self::ConfirmModuleOff { .. }
+            | Self::ConfirmForgetVault { .. }
+            | Self::UnsavedSettings { .. }
+            | Self::Rescue { .. } => confirm_if(true),
+            Self::ConfirmTrash { .. } => confirm_if(!direct),
+            Self::ConfirmSync { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
+            Self::PlainPassword { locked: true, .. } | Self::PlainOption { locked: true, .. } => {
+                Some(PromptEnter::Retry)
+            }
+            Self::PlainPassword { .. }
+            | Self::PlainOption { .. }
+            | Self::ConfirmDisconnect { .. }
+            | Self::ConfirmDeleteOption { .. }
+            | Self::ConfirmClose => confirm_if(false),
+            Self::NewNote { .. }
+            | Self::NewFolder { .. }
+            | Self::Rename { .. }
+            | Self::Extract { .. }
+            | Self::Style { .. }
+            | Self::VaultReplace(_) => None,
+        }
+    }
 }
 
 /// Co ukazuje stavový řádek o indexu vaultu.
@@ -531,7 +623,8 @@ pub(crate) struct Samar {
     pub(super) theme_path: Option<PathBuf>,
     /// Cesta z `SAMAR_THEME`: má přednost před tématem vaultu.
     theme_override: bool,
-    /// Poslední chyba při čtení `theme.toml`; platí dál předchozí funkční téma.
+    /// Poslední chyba při čtení `theme.toml` (věta a pod ní podrobnosti); platí dál předchozí
+    /// funkční téma.
     pub(crate) theme_error: Option<String>,
     system_fonts: SystemFonts,
     pub(crate) ui_font: Resolved,
@@ -575,6 +668,8 @@ pub(crate) struct Samar {
     deleted: deleted::DeletedState,
     pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
+    /// Práce s klíčenkou, která běží na pozadí.
+    keyring: keyring::Keyring,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
     board: board::BoardState,
     /// Pomodoro a souhrn měření času.
@@ -770,6 +865,7 @@ impl Samar {
             deleted: deleted::DeletedState::default(),
             mobile: mobile::Mobile::default(),
             sync: sync::SyncState::default(),
+            keyring: keyring::Keyring::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
             modules: modules::registry(),
@@ -963,8 +1059,9 @@ impl Samar {
             files.extend(global.map(ToOwned::to_owned));
             subscriptions.push(Subscription::run_with(files, watch_config));
         }
-        // Informační hláška zmizí sama (UX-23).
-        if self.info.is_some() {
+        // Informační hláška a potvrzení kopírování zmizí samy (UX-23).
+        let copied = self.settings.as_ref().is_some_and(|w| w.copied.is_some());
+        if self.info.is_some() || copied {
             subscriptions.push(Subscription::run_with(notice::INFO_TICK, ticks));
         }
         // Pomodoro a měření času: odpočet ve stavovém řádku po sekundách.
@@ -1005,13 +1102,14 @@ impl Samar {
         }
         // Dokument aktivního tabu se načte (a PDF vykreslí) hned po přepnutí.
         let docs = self.sync_docs();
-        let jira = self.drain_jira();
         let spelling = self.sync_spelling();
-        let task = Task::batch([task, docs, jira, spelling]);
+        let task = Task::batch([task, docs, spelling]);
         // Po každé změně textu, poznámky nebo panelu se přepočítají shody hledání.
         self.sync_find();
         // Nové bloky `samar-js` se spočítají (hotové výsledky jsou v paměti).
         self.sync_scripts();
+        // Dotazy a token, o které si bloky `jira` řekly.
+        let task = Task::batch([task, self.drain_jira()]);
         // Živý náhled v Nastavení převezme změněné téma, písmo a režim (#306).
         self.sync_settings_preview();
         let note = self
@@ -1175,16 +1273,29 @@ impl Samar {
                 return Task::perform(pick_folder(), Message::VaultPicked);
             }
             Message::VaultPicked(Some(path)) | Message::OpenVault(path) => {
-                return self.open_vault(&path);
+                if self.ask_unsaved(settings::After::Open(path.clone())) {
+                    return self.settings_effects();
+                }
+                let task = self.open_vault(&path);
+                self.vaults_open_result(&path);
+                return task;
             }
             Message::VaultPicked(None) | Message::NewVaultPicked(None) => {}
             Message::PickNewVault => {
                 return Task::perform(pick_new_folder(), Message::NewVaultPicked);
             }
             Message::CreateVault(path) | Message::NewVaultPicked(Some(path)) => {
+                if self.ask_unsaved(settings::After::Create(path.clone())) {
+                    return self.settings_effects();
+                }
                 return self.create_vault(&path);
             }
-            Message::OpenSampleVault => return self.open_sample_vault(),
+            Message::OpenSampleVault => {
+                if self.ask_unsaved(settings::After::OpenSample) {
+                    return self.settings_effects();
+                }
+                return self.open_sample_vault();
+            }
             Message::Index(IndexEvent::Found { id, hits }) => {
                 // Odpověď pro hledání v panelu dopočítá řádky se shodou na pozadí.
                 if let Some(task) = self.side_search_found(id, &hits) {
@@ -1240,11 +1351,48 @@ impl Samar {
             }
             Message::PromptInput(text) => self.prompt_input = text,
             Message::NewEntry(note) => return self.new_entry(note),
-            Message::PromptSubmit => return self.prompt_submit(),
+            Message::PromptSubmit => {
+                let task = self.prompt_submit();
+                if self.settings.is_none() {
+                    return task;
+                }
+                // Dotaz nad Nastavením skončil: fokus se vrátí na prvek, ze kterého vznikl.
+                return Task::batch([task, self.settings_effects()]);
+            }
+            Message::CopyPath(path) => {
+                // Stavový řádek je pod Nastavením ztmavený, potvrdí to odkaz sám.
+                match &mut self.settings {
+                    Some(window) => {
+                        let until = Instant::now() + settings::COPIED_FOR;
+                        window.copied = Some((path.clone(), until));
+                    }
+                    None => self.inform(format!("Cesta zkopírována: {path}")),
+                }
+                return iced::clipboard::write(path);
+            }
+            Message::PromptRetry => {
+                match self.prompt.take_if(|prompt| {
+                    matches!(
+                        prompt,
+                        Prompt::PlainPassword { .. } | Prompt::PlainOption { .. }
+                    )
+                }) {
+                    Some(Prompt::PlainPassword { path, .. }) => self.save_consented(&path, false),
+                    Some(Prompt::PlainOption { key, .. }) => {
+                        self.answer_secret_option(key, PlainAnswer::Retry);
+                    }
+                    _ => {}
+                }
+                return self.settings_effects();
+            }
             Message::PromptCancel => {
                 if let Some(prompt) = self.prompt.take() {
                     if let Prompt::ConfirmSync { deletes, .. } = prompt {
                         self.sync_decline(deletes);
+                    } else if let Prompt::PlainPassword { path, .. } = &prompt {
+                        self.decline_plain_password(path);
+                    } else if let Prompt::PlainOption { key, .. } = prompt {
+                        self.answer_secret_option(key, PlainAnswer::Drop);
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.
@@ -1253,6 +1401,7 @@ impl Samar {
                     }
                 }
                 self.prompt_input.clear();
+                return self.settings_effects();
             }
             Message::SetIcon(path, icon) => self.set_style(&path, Some(icon), None),
             Message::SetColor(path, color) => self.set_style(&path, None, Some(color)),
@@ -1387,12 +1536,14 @@ impl Samar {
                     self.graph.tick();
                 }
                 self.agent_poll();
-                self.sync_poll(now);
+                let task = self.sync_poll(now);
                 if self.autosave.is_due(now) {
                     self.autosave.clear();
                     self.save();
                 }
                 self.rescue_tick();
+                // Skončilo ověření nebo uložení připojení: posun k chybě a klávesnice do pole.
+                return Task::batch([task, self.settings_effects()]);
             }
             Message::KeyPressed {
                 key,
@@ -1483,6 +1634,8 @@ impl Samar {
                 }
             }
             Message::Noop => {}
+            // Pod otevřeným Nastavením se psát nedá.
+            Message::Focus(_) if self.settings.is_some() && !self.overlay_open() => {}
             Message::Focus(id) => return iced::widget::operation::focus(id),
             Message::CompletionMove(delta) => self.move_completion(delta),
             Message::CompletionAccept => self.accept_completion(None),
@@ -1548,7 +1701,17 @@ impl Samar {
             // Rozpracovaná poznámka se uloží; nepovede-li se to (konflikt), text jde do
             // záchranné kopie a okno se zeptá.
             Message::CloseRequested => return self.close_requested(),
-            Message::DismissNotice => self.notice = None,
+            Message::DismissNotice => {
+                // Totéž varování se po změně jiné volby v Nastavení už neukáže.
+                if let Some(notice) = self.notice.take()
+                    && let Some(window) = &mut self.settings
+                {
+                    window.dismissed.insert(notice);
+                }
+                // V Nastavení s hláškou zmizí i křížek, který mohl mít fokus.
+                self.check_ring();
+                return self.settings_effects();
+            }
             // Shift+F6 posílá klávesnici dokola: editor → strom → pravý panel → editor (UX-04).
             Message::FocusTree => {
                 if self.tree_has_focus() {
@@ -1575,6 +1738,7 @@ impl Samar {
     /// Použije téma z načteného `theme.toml`; rozbitý soubor nesmí shodit ani přebarvit aplikaci,
     /// jen se ohlásí a platí dál předchozí téma.
     pub(super) fn apply_theme(&mut self, theme: Result<samar_theme::Theme, String>) {
+        let before = self.theme_error.take();
         match theme {
             Ok(theme) => {
                 self.ui_font = self.system_fonts.resolve(&theme.font.ui);
@@ -1591,7 +1755,6 @@ impl Samar {
                 // Text editoru má hned nové barvy, okolí se do nich prolne (ADR 0057).
                 let syntax = Some(style::syntax_colors(&theme, &self.formatting));
                 self.theme = self.fade_theme(theme);
-                self.theme_error = None;
                 self.editor.set_syntax(syntax);
                 if let Some(editor) = self
                     .workspace
@@ -1602,6 +1765,12 @@ impl Samar {
                 }
             }
             Err(error) => self.theme_error = Some(error),
+        }
+        // Stará chyba souboru u volby vzhledu v Nastavení už neplatí.
+        if before != self.theme_error
+            && let (Some(before), Some(window)) = (before, &mut self.settings)
+        {
+            window.errors.retain(|_, error| *error != before);
         }
     }
 
@@ -1669,6 +1838,8 @@ impl Samar {
                 Some("Rozpracovanou poznámku nejde uložit, vyřeš to ve stavovém řádku.".into());
             return Task::none();
         }
+        // Rozepsané volby Nastavení patří tomu, pro co byly psané, ne novému vaultu.
+        self.flush_drafts(None);
         match Workspace::open_with(path, self.global_config.clone()) {
             Ok(workspace) => {
                 let root = workspace.vault().root().to_owned();
@@ -1721,6 +1892,7 @@ impl Samar {
                 self.load_keymap();
                 self.load_bars();
                 self.load_modules();
+                self.settings_vault_opened();
                 self.tasks = tasks::Tasks::default();
                 self.load_tasks();
                 self.calendar = daily::Calendar::default();
@@ -1730,12 +1902,7 @@ impl Samar {
                         .pomodoro
                         .set_settings(workspace.pomodoro_settings());
                 }
-                let warnings = self.config_warnings();
-                if !warnings.is_empty() {
-                    let mut all = warnings;
-                    all.extend(self.notice.take());
-                    self.notice = Some(all.join(" "));
-                }
+                self.report_config_warnings();
                 self.rescue_offered.clear();
                 self.offer_rescue();
                 // Co se ukáže po otevření, až jsou známé moduly a obnovené taby (ADR 0058).
@@ -1810,10 +1977,18 @@ impl Samar {
     ) -> Task<Message> {
         use iced::keyboard::Key;
         use iced::keyboard::key::Named;
-        if self.record_key(key, modifiers) {
+        if let Some(window) = &mut self.settings {
+            window.ring.quiet = false;
+        }
+        // Enter nebo mezerník, který nahrávání zkratky z klávesnice spustil, se nenahraje.
+        let started = handled && modifiers.is_empty() && focus_ring::activates(key);
+        if !started && self.record_key(key, modifiers) {
             return Task::none();
         }
-        // Tab v Nastavení přechází mezi poli dřív, než by ho vzal strom nebo panel.
+        if let Some(task) = self.settings_prompt_key(key, modifiers, handled) {
+            return task;
+        }
+        // Tab v Nastavení přechází mezi prvky dřív, než by ho vzal strom nebo panel.
         if let Some(task) = self.settings_tab(key, modifiers) {
             return task;
         }
@@ -1851,22 +2026,17 @@ impl Samar {
             Key::Named(Named::Escape) if self.prompt.is_some() && self.overlay.is_none() => {
                 Some(Message::PromptCancel)
             }
-            // Potvrzovací dialog bez textového pole: Enter = hlavní tlačítko (UX-04). Zavření
-            // bez uložení a mazání při synchronizaci Enterem nejde, ty chtějí klik.
+            // Dotaz s tlačítky: Enter = zvýrazněné tlačítko (UX-04).
             Key::Named(Named::Enter)
                 if !handled
                     && self.overlay.is_none()
-                    && matches!(
-                        self.prompt,
-                        Some(
-                            Prompt::ConfirmTrash { .. }
-                                | Prompt::ConfirmBulk { .. }
-                                | Prompt::ConfirmModuleOff { .. }
-                                | Prompt::Rescue { .. }
-                        )
-                    ) =>
+                    && let Some(enter) = self.prompt_enter() =>
             {
-                Some(Message::PromptSubmit)
+                Some(match enter {
+                    PromptEnter::Confirm => Message::PromptSubmit,
+                    PromptEnter::Cancel => Message::PromptCancel,
+                    PromptEnter::Retry => Message::PromptRetry,
+                })
             }
             // Šipky v Nastavení přepínají oddíly navigace (#306).
             Key::Named(Named::ArrowUp) if !handled && self.settings_navigable() => Some(
@@ -1937,7 +2107,14 @@ impl Samar {
                     ));
             !(edits && self.editor.is_suspended())
         });
-        message.map_or_else(Task::none, |message| self.update(message))
+        let task = message.map_or_else(Task::none, |message| self.update(message));
+        // Zkratka mohla dát klávesnici poli pod Nastavením (třeba hledání v poznámce).
+        if self.settings.is_some() && !self.overlay_open() {
+            return task.chain(iced::advanced::widget::operate(
+                focus_ring::DialogFocus::keep(),
+            ));
+        }
+        task
     }
 
     fn toggle_bookmark(&mut self, path: &str) {
@@ -2078,6 +2255,28 @@ impl Samar {
         self.refresh_panel();
     }
 
+    /// Odebere vault ze seznamu naposledy otevřených. Soubory vaultu ani jeho připojení WebDAV
+    /// se nemění. Otevřený vault odebrat nejde.
+    pub(crate) fn forget_vault(&mut self, path: &Path) -> Result<(), String> {
+        let real = samar_core::sync_connections::real_vault_path(path);
+        if self
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.vault().root() == real)
+        {
+            return Err("Vault je otevřený. Nejdřív otevři jiný, pak ho půjde odebrat.".to_owned());
+        }
+        let before = self.recent.clone();
+        self.recent.remove(path);
+        if let Some(file) = &self.recent_path
+            && let Err(error) = self.recent.save(file)
+        {
+            self.recent = before;
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+
     fn save_recent(&mut self) {
         if let Some(path) = &self.recent_path
             && let Err(error) = self.recent.save(path)
@@ -2182,7 +2381,8 @@ impl Samar {
             .into()
         });
         let overlay = overlay.or_else(|| self.closing_view());
-        // Nastavení zakryje celé okno (#306); dialogy a nabídky jsou nad ním.
+        // Nastavení je dialog nad ztmavenou aplikací, v malém okně ji zakryje celou (#306);
+        // ostatní dialogy a nabídky jsou nad ním.
         let settings = self
             .settings
             .as_ref()
@@ -2364,6 +2564,28 @@ pub(crate) mod tests {
         // je zapnou samy).
         app.look.reduce_system = true;
         app
+    }
+
+    #[test]
+    fn a_vault_can_be_forgotten_unless_it_is_open() {
+        let (open, other) = (vault_dir(&[("a.md", "A")]), vault_dir(&[("b.md", "B")]));
+        let state = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.recent_path = Some(state.path().join("recent-vaults.toml"));
+        let _ = app.update(Message::OpenVault(other.path().to_owned()));
+        let _ = app.update(Message::OpenVault(open.path().to_owned()));
+        assert_eq!(app.recent.paths().len(), 2);
+        assert!(
+            app.forget_vault(open.path())
+                .unwrap_err()
+                .contains("otevřený")
+        );
+        app.forget_vault(other.path()).unwrap();
+        let open_root = fs::canonicalize(open.path()).unwrap();
+        assert_eq!(app.recent.paths(), [open_root.as_path()]);
+        let saved = RecentVaults::load(app.recent_path.as_deref().unwrap()).unwrap();
+        assert_eq!(saved.paths(), [open_root.as_path()]);
+        assert!(other.path().join("b.md").exists(), "soubory zůstanou");
     }
 
     fn type_text(app: &mut Samar, text: &str) {

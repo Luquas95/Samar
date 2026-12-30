@@ -9,6 +9,8 @@ use iced::Task;
 use iced::futures::{SinkExt, Stream, StreamExt, channel::mpsc};
 use iced::stream;
 
+use super::keyring::EXIT_WAITS;
+use super::settings::After;
 use super::{Message, Prompt, Samar};
 use crate::workspace::Saved;
 
@@ -143,15 +145,58 @@ impl Samar {
         iced::exit()
     }
 
-    /// Zavření okna: uloží; když to nejde (konflikt), zapíše záchrannou kopii a zeptá se.
+    /// Zavření okna: na neuložené připojení a seznamy v Nastavení se zeptá, počká na rozdělaný
+    /// zápis do klíčenky a uloží poznámku; když ta uložit nejde (konflikt), zapíše záchrannou
+    /// kopii a zeptá se.
     pub(super) fn close_requested(&mut self) -> Task<Message> {
-        if matches!(self.prompt, Some(Prompt::ConfirmClose)) {
+        if self.keyring.exiting {
+            return iced::exit();
+        }
+        // Na odpověď se už čeká.
+        if matches!(
+            self.prompt,
+            Some(
+                Prompt::ConfirmClose
+                    | Prompt::PlainOption { .. }
+                    | Prompt::UnsavedSettings {
+                        next: After::Exit,
+                        ..
+                    }
+            )
+        ) {
             return Task::none();
+        }
+        // Tajná volba, kterou klíčenka nepřevzala, čeká na rozhodnutí pod jiným dialogem.
+        if self.secret_option_waits() {
+            self.overlay = None;
+            self.menu = None;
+            self.editor_menu = None;
+            self.show_secret_option();
+            return self.settings_effects();
         }
         // Rozepsaná pole otevřeného Nastavení; neplatná hodnota konec aplikace nezdrží.
         self.flush_drafts(None);
+        if self.ask_unsaved(After::Exit) {
+            // Dotaz nahradil jiný dialog a nesmí zůstat pod nabídkou nebo paletou.
+            self.overlay = None;
+            self.menu = None;
+            self.editor_menu = None;
+            self.sync.consent = None;
+            self.cancel_exit();
+            return self.settings_effects();
+        }
+        // Nedokončený zápis by mohl připravit o heslo; podruhé už se nečeká (zamčená klíčenka).
+        let waiting = self.exit_pending();
+        self.keyring.exit_waits = self.keyring_writing() && !waiting;
+        if self.keyring.exit_waits {
+            if self.settings.is_none() {
+                self.notice = Some(EXIT_WAITS.to_owned());
+            }
+            return Task::none();
+        }
         if self.save() != Saved::No {
             set_slot(None);
+            self.keyring.exiting = true;
             return iced::exit();
         }
         if let Some(workspace) = &self.workspace

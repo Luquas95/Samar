@@ -151,10 +151,6 @@ impl Samar {
         let Some(workspace) = &self.workspace else {
             return false;
         };
-        // Nastavení zakryje celé okno: sekce pod ním (Domů, hledání v panelu) nejsou vidět.
-        if self.settings.is_some() {
-            return false;
-        }
         let path = workspace.tabs().active_path();
         match section {
             Section::Home => workspace.note().is_none() && path == Some(""),

@@ -285,9 +285,13 @@ private fun Stepper(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -> U
     val min = setting.min ?: 0L
     val max = setting.max ?: Long.MAX_VALUE
     val value = row.value.longOrNull ?: setting.default.longOrNull ?: min
-    val step = stepOf(min, max)
-    val fieldLabel = stringResource(R.string.settings_value_field, setting.label, min, max)
-    val stored = value.toString()
+    val step = stepOf(setting)
+    // Meze a hodnota v zobrazené jednotce (prodleva uložení v sekundách), zapisuje se uložená.
+    val minText = shownNumber(setting, min)
+    val maxText = shownWithUnit(setting, max)
+    val decimal = decimalsOf(setting) > 0
+    val fieldLabel = stringResource(R.string.settings_value_field, setting.label, minText, maxText)
+    val stored = shownNumber(setting, value)
     var draft by rememberSaveable(setting.key, stored) { mutableStateOf(stored) }
     var error by remember(setting.key, stored) { mutableStateOf(false) }
     val commit: () -> Unit = {
@@ -303,7 +307,7 @@ private fun Stepper(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -> U
         Row(verticalAlignment = Alignment.CenterVertically) {
             StepButton(
                 symbol = "−",
-                tip = stringResource(R.string.settings_step_down, step, min),
+                tip = stringResource(R.string.settings_step_down, shownWithUnit(setting, step), shownWithUnit(setting, min)),
                 enabled = !saving && value > min,
                 onClick = { onWrite(JsonPrimitive(stepped(value, -step, min, max))) },
             )
@@ -311,14 +315,19 @@ private fun Stepper(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -> U
             OutlinedTextField(
                 value = draft,
                 onValueChange = {
-                    draft = it.filter { c -> c.isDigit() || c == '-' }
+                    draft = it.filter { c -> c.isDigit() || c == '-' || (decimal && (c == ',' || c == '.')) }
                     error = false
                 },
                 singleLine = true,
                 enabled = !saving,
                 isError = error,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                suffix = if (setting.unit != null) ({ Text(setting.unit, color = palette.muted) }) else null,
+                keyboardOptions =
+                    KeyboardOptions(
+                        keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
                 keyboardActions = KeyboardActions(onDone = { commit() }),
                 modifier =
                     Modifier
@@ -331,13 +340,13 @@ private fun Stepper(row: OptionRow, saving: Boolean, onWrite: (JsonElement) -> U
             )
             StepButton(
                 symbol = "+",
-                tip = stringResource(R.string.settings_step_up, step, max),
+                tip = stringResource(R.string.settings_step_up, shownWithUnit(setting, step), maxText),
                 enabled = !saving && value < max,
                 onClick = { onWrite(JsonPrimitive(stepped(value, step, min, max))) },
             )
         }
         if (error) {
-            Text(stringResource(R.string.settings_error_range, min, max), style = MaterialTheme.typography.labelSmall, color = palette.error)
+            Text(stringResource(if (decimal) R.string.settings_error_range_decimal else R.string.settings_error_range, minText, maxText), style = MaterialTheme.typography.labelSmall, color = palette.error)
         }
     }
 }

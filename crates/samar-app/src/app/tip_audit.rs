@@ -17,9 +17,11 @@ use samar_core::dashboard::KINDS;
 use samar_core::settings::{Kind, Value};
 
 use super::home::HomeMessage;
+use super::keyring::SecretState;
 use super::settings::{SAMAR_SECTIONS, Scope, SettingsMessage};
 use super::settings_view::OPTION_CONTROL;
 use super::tests::{app, vault_dir};
+use super::vaults::{FormEdit, VaultsMessage};
 use super::{Message, Samar, palette};
 use crate::bubble::BUBBLE_ID;
 use crate::icons::ICON_ID;
@@ -247,9 +249,96 @@ fn every_settings_control_has_a_tip_in_every_section() {
         let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
         assert_all_tipped(&app, &format!("Nastavení všech vaultů → {page}"));
     }
+    // Pohled jiného vaultu, než je otevřený.
+    let other = tempfile::tempdir().expect("dočasná složka");
+    let scope = Scope::Other(other.path().to_owned());
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(scope.clone())));
+    for page in app.nav_order() {
+        let _ = app.update(Message::Settings(SettingsMessage::Section(page)));
+        assert_all_tipped(&app, &format!("Nastavení jiného vaultu → {page}"));
+    }
+    assert_eq!(app.settings.as_ref().map(|w| w.scope.clone()), Some(scope));
+    // Stránka Vaulty s rozbaleným formulářem i s heslem k šifrování.
+    let vault = std::fs::canonicalize(dir.path()).expect("cesta vaultu");
+    for message in [
+        VaultsMessage::Connect(vault),
+        VaultsMessage::Edit(FormEdit::Encrypt(true)),
+    ] {
+        let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+        let _ = app.update(Message::Settings(SettingsMessage::Vaults(message)));
+        assert_all_tipped(&app, "Nastavení → Vaulty s formulářem");
+    }
+    assert_eq!(count_controls(&app), 8);
+    // Chyba u pole a dotaz na neuložené připojení.
+    let _ = app.update(Message::Settings(SettingsMessage::Vaults(
+        VaultsMessage::Save,
+    )));
+    assert_all_tipped(&app, "Nastavení → Vaulty s chybou pole");
+    let _ = app.update(Message::Settings(SettingsMessage::Close));
+    assert!(
+        app.prompt.is_some(),
+        "rozepsaný formulář se jen tak nezavře"
+    );
+    assert_all_tipped(&app, "dotaz na neuložené připojení");
+    let _ = app.update(Message::PromptCancel);
     for query in ["barva", "graf", "hledat", "podle složky", "nic takového"] {
         let _ = app.update(Message::Settings(SettingsMessage::Search(query.into())));
         assert_all_tipped(&app, &format!("hledání „{query}“ v Nastavení"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn keyring_questions_and_the_left_password_have_tips() {
+    let dir = tempfile::tempdir().expect("dočasná složka");
+    let vault = std::fs::canonicalize(dir.path()).expect("cesta vaultu");
+    let mut app = app();
+    let _ = app.update(Message::OpenVault(vault.clone()));
+    let _ = app.update(Message::OpenSettings);
+    let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+    let toggle = super::modules::ModuleToggle {
+        id: super::modules::JIRA,
+        enable: true,
+    };
+    let _ = app.update(Message::ToggleModule(toggle));
+    // Odkazy u tajné volby a hláška ve stavovém řádku dialogu.
+    let _ = app.update(Message::Settings(SettingsMessage::Section(
+        super::modules::JIRA,
+    )));
+    for state in [
+        SecretState::Saved,
+        SecretState::Unknown(crate::secrets::LOCKED.to_owned()),
+        SecretState::Unknown("x".to_owned()),
+    ] {
+        if let Some(window) = &mut app.settings {
+            window.secrets.insert("jira.token", state);
+        }
+        app.notice = Some("dlouhá hláška ".repeat(40));
+        assert_all_tipped(&app, "Nastavení → tajná volba");
+    }
+    app.ask_over_settings(super::Prompt::ConfirmDeleteOption { key: "jira.token" });
+    assert_all_tipped(&app, "dotaz na smazání tajné volby");
+    app.prompt = None;
+    let _ = app.update(Message::Settings(SettingsMessage::Section("vaults")));
+    for locked in [true, false] {
+        app.leftover_add(
+            &vault,
+            &["sync.password@00".to_owned()],
+            Some(if locked { crate::secrets::LOCKED } else { "x" }),
+        );
+        assert_all_tipped(&app, "Nastavení → Vaulty se zbylým heslem");
+        let path = vault.clone();
+        for prompt in [
+            super::Prompt::PlainOption {
+                key: "jira.token",
+                locked,
+            },
+            super::Prompt::PlainPassword { path, locked },
+        ] {
+            app.ask_over_settings(prompt);
+            assert_all_tipped(&app, "dotaz na čitelné uložení");
+            app.prompt = None;
+        }
     }
 }
 

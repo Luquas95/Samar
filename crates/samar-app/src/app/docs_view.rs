@@ -637,8 +637,7 @@ impl Samar {
         };
         if !self.module_on(Self::document_module(kind)) {
             return notice(
-                "Modul tohoto dokumentu je vypnutý (Nastavení → Kresby, dokumenty a graf)."
-                    .to_owned(),
+                "Modul tohoto dokumentu je vypnutý (Nastavení → Kresby a dokumenty).".to_owned(),
             );
         }
         match self.docs.docs.get(path) {

@@ -397,6 +397,8 @@ data class SchemaChoice(val value: String, val label: String)
 /**
  * Volba schématu: [kind] = `bool` | `int` | `text` | `choice`, [value] platná hodnota z vrstvy
  * [source] (`default` | `global` | `vault`), [globalOnly] = zapisuje se vždy do globální vrstvy.
+ * Číslo se ukazuje v jednotce [unit]: jedna zobrazená je [unitScale] uložených (mocnina deseti);
+ * [step] = krok v uložených jednotkách, bez něj podle rozsahu.
  */
 @Serializable
 data class SchemaSetting(
@@ -412,6 +414,9 @@ data class SchemaSetting(
     val value: JsonPrimitive,
     val source: String = "default",
     val globalOnly: Boolean = false,
+    val unit: String? = null,
+    val unitScale: Long = 1,
+    val step: Long? = null,
 )
 
 /** Vrstva nastavení; [wire] je hodnota pro jádro. MERGED jen ke čtení. */

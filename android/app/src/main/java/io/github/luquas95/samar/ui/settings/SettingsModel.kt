@@ -6,6 +6,7 @@ import io.github.luquas95.samar.core.ModuleIds
 import io.github.luquas95.samar.core.ModuleInfo
 import io.github.luquas95.samar.core.SchemaSetting
 import io.github.luquas95.samar.core.SettingsSchema
+import java.math.BigDecimal
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
@@ -201,6 +202,30 @@ fun stepOf(min: Long, max: Long): Long {
     return step
 }
 
+/** Krok volby v uložených jednotkách: z jádra, jinak podle rozsahu. */
+fun stepOf(setting: SchemaSetting): Long = setting.step ?: stepOf(setting.min ?: 0L, setting.max ?: Long.MAX_VALUE)
+
+/** Počet desetinných míst, která jde u volby uložit (0 = celá čísla). */
+internal fun decimalsOf(setting: SchemaSetting): Int = setting.unitScale.coerceAtLeast(1).toString().length - 1
+
+/** Číslo v zobrazené jednotce bez přípony: 1500 ms → „1,5“ (jako počítač). */
+fun shownNumber(setting: SchemaSetting, value: Long): String =
+    BigDecimal.valueOf(value, decimalsOf(setting)).let { number ->
+        if (number.signum() == 0) "0" else number.stripTrailingZeros().toPlainString().replace('.', ',')
+    }
+
+/** Číslo i s příponou jednotky: „1,5 s“; bez jednotky holé číslo. */
+fun shownWithUnit(setting: SchemaSetting, value: Long): String =
+    listOfNotNull(shownNumber(setting, value), setting.unit).joinToString(" ")
+
+/** Uložená hodnota z textu v zobrazené jednotce (čárka i tečka); `null` = nejde uložit. */
+private fun storedNumber(setting: SchemaSetting, text: String): Long? =
+    try {
+        text.trim().replace(',', '.').toBigDecimalOrNull()?.movePointRight(decimalsOf(setting))?.longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    }
+
 /** Hodnota o krok výš nebo níž, v mezích volby. */
 fun stepped(value: Long, delta: Long, min: Long, max: Long): Long = (value + delta).coerceIn(min, max)
 
@@ -216,7 +241,7 @@ fun parseOption(setting: SchemaSetting, text: String): OptionInput {
     if (setting.kind != "int") return OptionInput.Valid(JsonPrimitive(text.trim()))
     val min = setting.min ?: Long.MIN_VALUE
     val max = setting.max ?: Long.MAX_VALUE
-    val number = text.trim().toLongOrNull()
+    val number = storedNumber(setting, text)
     return if (number == null || number < min || number > max) OptionInput.OutOfRange(min, max) else OptionInput.Valid(JsonPrimitive(number))
 }
 

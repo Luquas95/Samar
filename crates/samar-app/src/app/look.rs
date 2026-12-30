@@ -462,7 +462,7 @@ impl Samar {
     fn open_section(&mut self, section: Section) -> Task<Message> {
         // Sekce je pod Nastavením, takže se zavře; neplatná hodnota v něm ho nechá otevřené.
         if section != Section::Modules && !self.close_settings() {
-            return Task::none();
+            return self.settings_effects();
         }
         // Ikona Hledat otevřené hledání v panelu zavře a vrátí strom.
         if section == Section::Search && self.side_search_open() {
@@ -666,19 +666,51 @@ impl Samar {
     pub(crate) fn switch_style(&self) -> SwitchStyle {
         let c = &self.theme.colors;
         SwitchStyle {
-            track_off: style::color(c.border),
+            track_off: style::color(switch_off_track(c)),
             track_on: style::color(c.accent),
-            knob_off: style::color(c.surface.mix(c.fg, 0.15)),
+            knob_off: style::color(c.surface),
             knob_on: style::color(c.on_accent),
             glow: self.glow(),
+            outline: None,
         }
     }
 }
+
+/// Dráha vypnutého přepínače: proti kartě (i zašedlé kartě vypnutého modulu) má kontrast nejméně
+/// 3 : 1, aby nevypadala nedostupně. Jezdec má barvu karty, je tedy proti dráze stejně zřetelný.
+fn switch_off_track(c: &samar_theme::Colors) -> samar_theme::Rgba {
+    [c.surface, c.bg]
+        .into_iter()
+        .fold(c.muted, |track, ground| {
+            samar_theme::ensure_contrast(track, ground, SWITCH_CONTRAST)
+        })
+}
+
+/// Nejmenší kontrast ovládacího prvku proti ploše pod ním.
+const SWITCH_CONTRAST: f32 = 3.0;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::tests::{app, vault_dir};
+
+    #[test]
+    fn a_switched_off_switch_is_visible_in_every_theme() {
+        use samar_theme::{PRESETS, contrast_ratio, preset_colors};
+        for (name, _) in PRESETS {
+            let c = preset_colors(name).unwrap();
+            let track = switch_off_track(&c);
+            for (what, ground) in [("karta a jezdec", c.surface), ("zašedlá karta", c.bg)] {
+                let ratio = contrast_ratio(track, ground);
+                assert!(ratio >= SWITCH_CONTRAST, "{name}, {what}: {ratio:.2}");
+            }
+        }
+        // Nedostupný přepínač má místo plné dráhy jen obrys.
+        let off = app().switch_style();
+        let unavailable = off.unavailable(Color::BLACK);
+        assert!(off.outline.is_none() && off.track_off.a > 0.99);
+        assert!(unavailable.outline.is_some() && unavailable.track_off.a < 0.01);
+    }
 
     #[test]
     fn reduced_motion_hides_panels_at_once_and_keeps_static_glow() {

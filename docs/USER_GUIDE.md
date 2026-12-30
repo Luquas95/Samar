@@ -32,6 +32,12 @@ spustí, číslice `1`–`4` rovnou:
 
 Jiný vault otevře „Otevřít jinou složku…“ pod stromem nebo v paletě příkazů.
 
+Všechny známé vaulty jsou v **Nastavení → Vaulty**: každý jde otevřít, ukázat jeho nastavení,
+[připojit k WebDAV](#synchronizace-webdav) nebo **odebrat ze seznamu**. Odebráním se vault jen
+přestane nabízet; soubory na disku zůstanou, připojení WebDAV se neruší a složku jde kdykoli otevřít
+znovu. Otevřený vault odebrat nejde, nejdřív otevři jiný. Vault, jehož složka na disku není, má
+v seznamu poznámku „složka nenalezena“.
+
 Složka `.samar/` ve vaultu drží nastavení vaultu, šablony, historii verzí a záchranné kopie.
 Index je mimo vault (`~/.cache/samar/vaults/`), takže ho synchronizace složky nepřenáší.
 Ze Syncthingu nebo Nextcloudu jde vynechat ještě `.samar/history` a `.samar/rescue`; se zapnutou
@@ -39,7 +45,7 @@ vestavěnou synchronizací Samaru i `.samar/sync-state.json`, `.samar/sync-base`
 `.samar/sync-trash` (patří jen jednomu zařízení).
 
 Vault z Obsidianu se otevře beze změny. Ze souboru `.obsidian/app.json` se převezme složka příloh,
-umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory a vault má přednost). Relativní
+umístění nových poznámek a tvar nových odkazů (Nastavení → Soubory a odkazy má přednost). Relativní
 odkazy `[x](../složka/x.md)` fungují a přesun je opraví. Bloky Dataview se vykreslí bez přepsání
 souboru (modul Deklarativní bloky): ` ```dataview ` umí `TABLE`/`LIST` (i `WITHOUT ID`), `FROM`
 se složkou v uvozovkách nebo `#tagem`, `WHERE`, `SORT`, `GROUP BY` (s `key` a `rows`, např.
@@ -80,8 +86,8 @@ ukáže je jako kód.
 - **Nová poznámka** `Ctrl+N` nebo „+“ v hlavičce stromu: název se zadá v dialogu uprostřed okna
   (stejně přejmenování a potvrzení smazání); titulek dialogu říká cílovou složku. Nová poznámka
   se otevře v novém tabu (domovský tab nahradí). Kam se zakládá (kořen, složka aktivní poznámky,
-  pevná složka), určuje Nastavení → Soubory a vault. V potvrzovacím dialogu (smazání, hromadná operace)
-  potvrdí hlavní tlačítko `Enter`, `Esc` zruší.
+  pevná složka), určuje Nastavení → Soubory a odkazy. V potvrzovacím dialogu (smazání, hromadná operace)
+  spustí hlavní tlačítko `Enter`, `Esc` zruší; u smazání bez koše je hlavní „Zrušit“.
 - **Hlášky** ve stavovém řádku: informace (výsledek akce, průběh exportu) je barvou textu a za
   5 s zmizí; chyba je červeně a zůstane, dokud ji nezavře `×`. Dlouhá hláška je zkrácená, celá je
   v nápovědě po najetí myší. Chyby systému jsou česky („chybí oprávnění“, „soubor nebo složka
@@ -144,7 +150,7 @@ ukáže je jako kód.
 - **Záložky:** „Záložka: přidat nebo odebrat u otevřené poznámky“ (paleta) nebo menu stromu.
   Záložky jsou nad stromem (`.samar/bookmarks.toml`).
 - Smazání jde do koše systému. Kde koš systému není (vault na připojené vzdálené složce), přesune se soubor do `.samar/trash` ve vaultu. Hláška „Smazáno: …“ má tlačítko „Zpět“, které soubor vrátí. „Smazané a historie“ (viz [Údržba](#údržba)) ho ukáže a obnoví.
-- Kam se maže, určuje Nastavení → Soubory a vault → **Mazání** (`[files] delete-to`):
+- Kam se maže, určuje Nastavení → Soubory a odkazy → **Mazání** (`[files] delete-to`):
   - „Koš systému“ (`"trash"`, výchozí): popsáno výše, včetně zálohy v `.samar/trash`;
   - „Koš ve vaultu (.samar/trash)“ (`"vault"`): vždy do vaultu, koš systému se nezkouší. „Zpět“
     i „Smazané a historie“ fungují stejně;
@@ -198,7 +204,7 @@ ukáže je jako kód.
   `Ctrl+Shift+J`.
 - **Přílohy:** `Ctrl+V` s obrázkem ve schránce ho uloží do složky příloh a vloží odkaz
   (potřebuje `wl-paste`, na X11 `xclip`); soubor přetažený z jiné aplikace se zkopíruje do vaultu
-  a vloží se odkaz. Složka příloh: Nastavení → Soubory a vault. Obrázek uprostřed řádku s textem
+  a vloží se odkaz. Složka příloh: Nastavení → Soubory a odkazy. Obrázek uprostřed řádku s textem
   (`Logo: ![[logo.png|64]]`, `![popis](cesta.png)`) Live Preview vykreslí v řádku, řádek se zvýší
   na výšku obrázku; řádek s kurzorem ukazuje zdroj. Vykreslí se i SVG (bez skriptů a bez
   načítání cizích souborů nebo adres z obrázku, na pozadí, takže editor nečeká). SVG větší než
@@ -359,8 +365,9 @@ tabulky poznámky i v exportu textem. Komentáře `%% %%` se vynechají.
 
 ## Integrace
 
-Vše, co spouští program nebo sahá na internet, se zapíná **jen v globálním nastavení**
-(`~/.config/samar/config.toml`), nikdy ve vaultu (cizí vault tak nemůže nic spustit):
+Vše, co spouští program nebo sahá na internet, se zapíná **jen mimo vault**, v globálním nastavení
+(`~/.config/samar/config.toml`, připojení WebDAV v `sync.toml` vedle něj); cizí vault tak nemůže nic
+spustit ani posílat soubory na vlastní server:
 
 - **AI agent:** panel „AI agent“ spustí Claude Code, Codex nebo OpenCode s vaultem jako pracovním adresářem;
   „AI: upravit výběr agentem…“ pošle vybraný text. Příkaz jde změnit (`agent.command`).
@@ -369,54 +376,130 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
   `jira` má, nebo že žádná poznámka otevřená není (ostatní poznámky načtou bloky znovu při
   otevření). Když Jira dotaz odmítne (chyba v JQL, neexistující úkol), blok ukáže její důvod.
 - **Import médií:** tab „Média“, hledání seriálů, filmů, alb a her (`media-import.network`).
-- **Synchronizace (WebDAV):** `[sync] url`, `user`, `password`; „Synchronizovat vault
-  (WebDAV) teď“ nebo po minutách (`sync.interval`). První běh ukáže plán a víc mazání najednou
-  čeká na potvrzení. Konflikty se slučují po řádcích, jinak vznikne kopie „(konflikt …)“; obsah jde
-  šifrovat. Hesla se ukládají do systémové klíčenky (`secret-tool`), bez klíčenky zůstanou
-  v `config.toml`.
-  Spolu s poznámkami se přenáší i **nastavení vaultu** (`sync.settings`, výchozí zapnuto), aby
-  zařízení připojená ke stejnému úložišti měla vault nastavený stejně: `.samar/config.toml`,
-  `theme.toml`, `types.toml`, `tree.toml`, `bookmarks.toml`, `slovnik.txt`, nástěnky
-  (`dashboards/`) a šablony (`templates/`). Nepřenáší se přihlášení k synchronizaci (je v globálním
-  nastavení), historie verzí, koše, záchranné kopie, skripty ani rozšíření. Liší-li se nastavení
-  na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako kopie „(konflikt …)“.
+- **Synchronizace (WebDAV):** každý vault se svou složkou na serveru, viz níže.
+
+### Synchronizace (WebDAV)
+
+Každý vault má **vlastní připojení**. Nastavuje se v **Nastavení → Vaulty**, i u vaultu, který není
+otevřený:
+
+1. U vaultu zvol „Připojit WebDAV…“ a vyplň adresu složky na serveru (např.
+   `https://dav.example.com/poznamky`), uživatele (např. `user`) a heslo. Dva vaulty nemůžou
+   používat tutéž složku na serveru ani složku uvnitř té druhé, poznámky by se smíchaly.
+2. „Ověřit připojení“ zkontroluje údaje stejně jako uložení, zkusí přihlášení a řekne, co je
+   špatně; na server nic nezapisuje. Složku, která na serveru ještě není, založí první
+   synchronizace.
+3. „Uložit“ (nebo Enter) připojení uloží. Čeká-li klíčenka na odemčení, formulář ukazuje „Čekám na
+   klíčenku…“ a aplikace běží dál. „Zrušit“ a `Esc` formulář zavřou. I ony, zavření Nastavení,
+   otevření jiného vaultu i zavření celé aplikace se u změněného formuláře zeptají, jestli údaje
+   uložit, zahodit, nebo se k nim vrátit.
+
+Chyba je pod polem, kterého se týká. Karta vaultu ukazuje, kdy připojení naposledy fungovalo: „Ověřeno“
+nebo „Poslední synchronizace“ s časem (pamatuje se i po ukončení aplikace), jinak „Uloženo, zatím
+neověřeno“. Ukazuje také, jestli je uložené heslo; dokud klíčenka neodpoví, stojí tam „Zjišťuji…“.
+Je-li klíčenka zamčená, karta to řekne a „Zkusit znovu“ požádá o její odemčení. Když se výzva
+k odemčení neukáže, odemkni klíčenku v systému, např. v aplikaci Hesla a klíče, a zkus to znovu.
+
+Další volby formuláře: **Povolit nešifrované http://** (jen pro server v důvěryhodné síti),
+**Šifrovat obsah souborů** heslem o aspoň 8 znacích (názvy souborů zůstanou vidět, všechna zařízení
+musí mít stejné heslo a při jeho ztrátě nejdou soubory na serveru přečíst), **Synchronizovat
+každých** tolik minut (0 = jen ručně) a **Přenášet i nastavení vaultu**.
+
+- **Spuštění:** „Synchronizovat teď“ u otevřeného vaultu, příkaz „Synchronizovat vault (WebDAV) teď“,
+  nebo sama po nastavených minutách. Synchronizuje se jen otevřený vault se zapnutým modulem
+  Synchronizace. První běh ukáže plán a víc mazání najednou čeká na potvrzení. Konflikty se slučují
+  po řádcích, jinak vznikne kopie „(konflikt …)“.
+- **Úprava:** „Upravit připojení“. Uložené heslo se neukazuje, prázdné pole ho ponechá; pro jiný
+  server nebo uživatele se musí zadat znovu. Když se úprava neuloží, platí dál celé původní
+  připojení i s hesly.
+- **Odpojení:** „Odpojit“ synchronizaci vaultu zruší a odstraní jeho uložené heslo. Na serveru ani ve
+  vaultu se nic nesmaže a vault jde připojit znovu. Než klíčenka heslo smaže, karta ukazuje
+  „Odpojuji…“ a její tlačítka jsou zašedlá. Je-li klíčenka zamčená nebo neodpoví, vault se odpojí,
+  ale karta řekne, že heslo v klíčence zůstalo, a nabídne „Smazat heslo“. Samar si to pamatuje i po
+  ukončení a heslo smaže sám, jakmile klíčenku příště úspěšně použije, třeba při novém připojení.
+- **Kde je co uložené:** připojení jsou v souboru `sync.toml` vedle globálního `config.toml`
+  (`~/.config/samar/sync.toml`), nikdy ve vaultu. Hesla jsou v systémové klíčence (`secret-tool`),
+  pro každý vault zvlášť. Když klíčenka není dostupná, Samar se zeptá, jestli smí heslo uložit čitelně
+  do `sync.toml` (smí ho číst jen tvůj účet); bez souhlasu připojení neuloží. U zamčené klíčenky
+  nabídne hlavně „Zkusit znovu“. Zámek zjišťuje přes `gdbus` nebo `busctl`; bez nich zamčenou
+  klíčenku od chybějícího hesla nemusí poznat.
+- **Dřívější společné připojení** (`[sync]` v globálním `config.toml`) platí dál jen pro vaulty, které
+  se s ním už synchronizovaly; mají u sebe „Společné připojení“. Uložením úprav dostane vault
+  vlastní. Nepřipojenému vaultu ho předá „Použít společné připojení“. V Nastavení už se společné
+  připojení měnit nedá; když ho žádný vault nepoužívá, jde oddíl `[sync]` ze souboru smazat.
+- **Nastavení vaultu** se přenáší spolu s poznámkami (výchozí zapnuto), aby zařízení připojená ke
+  stejné složce měla vault nastavený stejně: `.samar/config.toml`, `theme.toml`, `types.toml`,
+  `tree.toml`, `bookmarks.toml`, `slovnik.txt`, nástěnky (`dashboards/`) a šablony (`templates/`).
+  Nepřenáší se připojení k serveru, historie verzí, koše, záchranné kopie, skripty ani rozšíření.
+  Liší-li se nastavení na serveru a v zařízení, platí verze ze serveru a místní se uloží vedle jako
+  kopie „(konflikt …)“.
 
 ## Nastavení a zkratky
 
-- **Nastavení** otevře i zavře `Ctrl+,`; zpět do poznámek vede i tlačítko „‹ Zpět do poznámek“
-  vlevo nahoře, křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam a vymaže hledání).
-  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a vault, Zkratky, O aplikaci)
+- **Nastavení** otevře i zavře `Ctrl+,`; je to okno nad ztmavenou aplikací (v malém okně přes celou
+  plochu). Zavře ho i křížek vpravo nahoře a `Esc` (ten nejdřív zavře otevřený seznam, vymaže
+  hledání a zavře formulář připojení), klik vedle okna ne. Volby jsou v kartách podle toho, čeho se týkají; celý
+  popis volby je v bublině.
+  Vlevo jsou oddíly aplikace (Obecné, Vzhled, Editor, Soubory a odkazy, Vaulty, Zkratky, O aplikaci)
   a skupiny modulů: Úkoly a čas, Poznámky a šablony, Psaní a úpravy, Lišty a panely, Bloky
-  a skripty, Kresby, dokumenty a graf, Propojení a přenos. Ikona Moduly v levém panelu otevře
+  a skripty, Kresby a dokumenty, Propojení a přenos. Ikona Moduly v levém panelu otevře
   první skupinu.
+- **Nastavení bez myši:** `Tab` a `Shift+Tab` procházejí ovládací prvky okna (seznam oddílů vlevo je
+  jedna zastávka, pak hlavička a stránka) a krouží jen v něm. Prvek na řadě má rámeček a odroluje se do
+  pohledu; po kliku myší se rámeček ukáže až s první klávesou. Mezerník nebo `Enter` přepne přepínač,
+  stiskne tlačítko nebo odkaz a rozbalí kartu modulu. Šipky vlevo a vpravo mění možnost vedle sebe
+  (i motiv a barvu), šipky nahoru a dolů číslo v poli a v seznamu vlevo oddíl, `Home` a `End` tam
+  přejdou na první a poslední. `Enter` v hledání otevře první výsledek a přejde na něj. Rozbalovací
+  nabídku otevře `Enter`, mezerník nebo šipka dolů, šipky vybírají, `Enter` potvrdí a `Esc` nebo klik
+  vedle ji zavře beze změny.
+- **Dotazy** (smazání, odpojení, neuložené změny a další): `Enter` spustí zvýrazněné tlačítko, `Esc`
+  dotaz zavře, mezi tlačítky přechází `Tab` i šipky vlevo a vpravo. Nevratnou akci `Enter`
+  nikdy nepotvrdí: smazání bez koše, mazání při synchronizaci, odpojení (maže uložená hesla), smazání
+  uloženého tokenu, čitelné uložení hesla ani zavření bez uložení.
 - **Ukládání:** přepínače a výběry platí hned. Text a číslo se uloží Enterem, přechodem jinam nebo
-  zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu.
+  zavřením Nastavení; neplatná hodnota se neuloží, Nastavení zůstane otevřené a ukáže u ní chybu
+  i s tím, že hodnotu je potřeba opravit nebo zahodit.
+  Seznam (TOML) se ukládá tlačítkem: rozepsaný text zůstane i po přechodu na jinou stránku a při
+  zavření Nastavení nebo celé aplikace, otevření jiného vaultu nebo změně „Platí pro“ se okno
+  zeptá, co s ním. Hesla a tokeny jdou do systémové klíčenky; než je převezme, je pole zašedlé
+  a stojí u něj „Ukládám do klíčenky…“. Když je klíčenka nepřevezme (je zamčená nebo není
+  dostupná), Samar se zeptá: „Zkusit znovu“ (jen u zamčené), uložit čitelně do globálního
+  `config.toml`, nebo „Neukládat“. Bez souhlasu se nikam čitelně nezapíšou. Zavření aplikace na klíčenku počká, druhé zavření už ne.
+- **Uložené tokeny:** pole tokenu je vždy prázdné, u volby stojí, jestli a kde je uložený
+  („Uložené v klíčence…“, „Uložené čitelně v globálním config.toml…“, „Není uložené.“). Prázdné pole
+  nic nezmění; token smaže jen odkaz „Smazat uložený token“ po potvrzení. Když klíčenka neběží nebo
+  je zamčená, řekne to volba i s odkazem „Zjistit znovu“ nebo „Odemknout klíčenku“.
+- **Hlášky v Nastavení** jsou u prvku, kterého se týkají, nebo dole v okně Nastavení; chybu zavře
+  křížek vedle ní.
 - **Hledání v Nastavení** nerozlišuje diakritiku a velikost písmen a slova hledá v libovolném
-  pořadí. Najde volby (i vypnutých modulů), moduly, oddíly a zkratky; volba jde změnit přímo ve
+  pořadí. Najde volby (i vypnutých modulů), moduly, oddíly, karty a zkratky (ty jsou poslední), oddíly
+  i podle příbuzných slov (např. „tmavý“ nebo „odebrat vault“); volba jde změnit přímo ve
   výsledku, u seznamu (TOML) výsledek otevře jeho místo.
-- **Moduly:** každý má na stránce skupiny řádek s přepínačem; klik na název modulu rozbalí jeho
-  volby. Moduly jde vypnout i v paletě. Volby vypnutého modulu jsou zašedlé a použijí se po jeho
-  zapnutí. Vypnutí modulu, na kterém závisí jiný
+- **Moduly:** každý má na stránce skupiny kartu s vypínačem; klik na hlavičku karty rozbalí volby
+  modulu. Moduly jde vypnout i v paletě. Vypnutý modul má kartu zašedlou a bez voleb; najde je
+  hledání a změna se použije po zapnutí modulu. Vypnutí modulu, na kterém závisí jiný
   zapnutý modul (např. Úkoly → Pohledy na úkoly a Čas), si vyžádá potvrzení a vypne i závislé.
   S vypnutým modulem Tabulky jsou tabulky prostý text: bez mřížky, Tab a Enter odsadí a zalomí
   řádek a tabulka z tabulkového procesoru se vloží jako text s tabulátory.
   Strom, záložky, koš, záchranné kopie a přílohy jsou jádro a vypnout nejdou.
 - Dvě vrstvy: **globální** (`~/.config/samar/config.toml`, platí všude) a **vault** (`.samar/config.toml`).
-  Kterou vrstvu Nastavení ukazuje a mění, určuje přepínač „Upravuji: Tento vault | Všechny vaulty“
-  v hlavičce. V pohledu „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
-  „Použít společné“ ji ve vaultu odebere. Téma a zapnutí modulů patří vždy vaultu. Volby, které
+  Čí nastavení okno ukazuje a mění, určuje nabídka „Platí pro“ v hlavičce: otevřený vault, další
+  známé vaulty (upraví se, aniž by se otevřely, a otevřený vault se nezmění) nebo všechny vaulty.
+  Bez otevřeného vaultu jde nastavit všechny vaulty a známé vaulty. S „Všechny vaulty“ je u volby, kterou si vault přepsal, jeho vlastní hodnota;
+  „Použít společné“ ji ve vaultu odebere. Vzhled a zapnutí modulů patří vždy vaultu, s „Všechny vaulty“ se jen ukazují. Volby, které
   spouští programy, sahají na síť nebo obsahují hesla, berou jen globální vrstvu.
 - **Zkratky** se mění v sekci Zkratky (jsou v ní po skupinách: soubory a navigace, hledání, editor,
   zobrazení, aplikace a pak skupiny modulů) nebo v `[keys]` (název akce = zkratka, např.
   `graph-view = "Ctrl+Shift+G"`, prázdný text akci odpojí). V sekci Zkratky jde zkratku nahrát:
   „Nahrát“ a stisk kombinace, `Esc` nahrávání zruší, `Backspace` akci odpojí. `F1` ukáže přehled všech zkratek.
-- **Téma:** Default (výchozí, světlé), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
+- **Motiv:** Default (výchozí, světlý), Dark, Ocean, X, UFO (se září a hvězdami), AMOLED nebo
   Podle systému, vybírané z dlaždic s náhledem barev; písma a barvy v sekci Vzhled (zapisuje se
   do `.samar/theme.toml`); ruční úprava souboru se projeví živě.
 - **Omezit animace:** vypne animace rozhraní a pohyblivé efekty UFO; vypnutý pohyb v systému
   platí i bez volby. Ve Vzhledu je i zpoždění bubliny a zda bublina ukazuje zkratku.
-- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a zpoždění
-  automatického uložení. Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
+- **Editor:** odsazení Tabem (tabulátor nebo 2–8 mezer), šířka řádku, zalamování řádků a **Automatické
+  uložení**: za kolik sekund po poslední úpravě se poznámka uloží (0,2–60 s, po 0,5 s; jde zadat
+  i `2,5`). V `config.toml` je to `[editor] autosave-delay` v milisekundách (`1000` = 1 s). Po vypnutí **Zalamování řádků** (`[editor] wrap = false`) zůstanou dlouhé
   řádky, tabulky a bloky kódu na jednom řádku a editor roluje do strany: Shift+kolečko, vodorovný
   pohyb na touchpadu nebo posuvník u spodního okraje; kurzor se drží v zorném poli. Se zapnutým
   zalamováním se nezalamují jen tabulky a bloky kódu: širší než editor se posouvají do strany
@@ -437,7 +520,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 | Proměnná | Účinek |
 |---|---|
 | `SAMAR_VAULT` | vault, který se otevře bez argumentu na příkazové řádce |
-| `SAMAR_THEME` | cesta k vlastnímu `theme.toml`, má přednost před tématem vaultu |
+| `SAMAR_THEME` | cesta k vlastnímu `theme.toml`, má přednost před motivem vaultu |
 | `SAMAR_MSAA=0` / `1` | vypne nebo zapne vyhlazování hran (jinak se vypne samo na grafikách Intel Gen7–8 s ovladačem hasvk) |
 
 ## Když něco nefunguje
@@ -445,7 +528,7 @@ Vše, co spouští program nebo sahá na internet, se zapíná **jen v globáln�
 - Index poznámek je jen cache: příkaz palety „Sestavit index znovu“ ho zahodí a sestaví od nuly
   (stejně jako smazání `~/.cache/samar/vaults/<název vaultu>-…/`).
 - Index vynechává složku šablon, složky `node_modules` a složky z volby „Vynechat z indexu“
-  (Nastavení → Soubory a vault, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
+  (Nastavení → Soubory a odkazy, v `config.toml` `[index] exclude = "Export, Archiv/Staré"`). Z obří poznámky čte
   prvních 8 MiB. Graf pojmenovává uzly názvem souboru jako strom.
 - Poznámka se neuloží: stavový řádek ukáže důvod (konflikt s diskem, práva).
 - Kontrola pravopisu nic nepodtrhává: pro některý ze zvolených jazyků chybí slovník
@@ -468,8 +551,8 @@ lišta, šuplíky se stromem a pravým panelem (švihnutí), editační lišta n
   jako HTML nefunguje;
 - vložení obrázku ze schránky a přetažení souboru nejsou, náhled odkazu (najetí myší) také ne;
 - kontrola pravopisu funguje jako na počítači; návrhy jsou v nabídce po dlouhém stisku slova;
-- smazané poznámky jdou do `.samar/trash` ve vaultu (s volbou „Smazat přímo“ se smažou rovnou), hesla synchronizace zůstávají v `config.toml`
-  aplikace (klíčenka chybí);
+- smazané poznámky jdou do `.samar/trash` ve vaultu (s volbou „Smazat přímo“ se smažou rovnou), hesla synchronizace zůstávají v souborech
+  nastavení aplikace (klíčenka chybí);
 - rozepsané slovo z klávesnice (preedit) není v editoru vidět, dokud se nepotvrdí.
 
 Nová aplikace pro Android v Kotlinu je rozpracovaná. Její plocha Domů má stejné widgety a stejný
@@ -483,7 +566,7 @@ tagu a dotaz začínající `#` nabídne nad výsledky řádek „Zobrazit tag�
 počítači; klepnutím na uzel poznámku otevřete. Táhnout uzly ani graf přibližovat na Androidu
 nejde. „Při spuštění
 otevřít“ (na počítači Nastavení → Obecné) platí i na Androidu. Mazání se řídí stejnou volbou
-jako na počítači (Nastavení → Soubory a vault → Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
+jako na počítači (Nastavení → Soubory a odkazy, volba Mazání): do koše ve vaultu s tlačítkem „Vrátit“,
 nebo s volbou „Smazat přímo“ (jde zapnout jen pro všechny vaulty) natrvalo; aplikace na to před
 smazáním upozorní a „Vrátit“ nenabídne. Obrazovka Synchronizace má přepínač „Přenášet i nastavení
 vaultu“ (`sync.settings`, výchozí zapnuto).

@@ -61,7 +61,7 @@ $$
 \textcolor{red}{x} + \colorbox{yellow}{$y$} \hspace{1cm} \mathring{A} = 2\frac{1}{3}
 $$
 
-Barva nemění mezery a text na barevném podkladu je čitelný i v tmavém tématu:
+Barva nemění mezery a text na barevném podkladu je čitelný i v tmavém motivu:
 
 $$
 a \textcolor{violet}{=} b + \colorbox{yellow}{žlutá} + \colorbox{navy}{modrá} + \mathbf{x + y}

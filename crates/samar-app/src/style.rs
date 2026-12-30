@@ -116,6 +116,61 @@ pub fn side_panel(theme: &samar_theme::Theme) -> container::Style {
     }
 }
 
+/// Ztmavení aplikace pod dialogem.
+pub fn scrim() -> container::Style {
+    container::Style {
+        background: Some(
+            Color {
+                a: 0.45,
+                ..Color::BLACK
+            }
+            .into(),
+        ),
+        ..container::Style::default()
+    }
+}
+
+/// Dialog nad ztmavenou aplikací: pozadí tématu, rámeček, zaoblení a stín.
+pub fn dialog(theme: &samar_theme::Theme) -> container::Style {
+    container::Style {
+        background: Some(color(theme.colors.bg).into()),
+        border: Border {
+            color: color(theme.colors.border),
+            width: 1.0,
+            radius: RADIUS_TILE.into(),
+        },
+        shadow: iced::Shadow {
+            color: Color {
+                a: 0.4,
+                ..Color::BLACK
+            },
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 32.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Karta: plocha `surface` (`muted` = jen pozadí), rámeček a zaoblení.
+pub fn card(theme: &samar_theme::Theme, muted: bool) -> container::Style {
+    let c = &theme.colors;
+    container::Style {
+        background: Some(color(if muted { c.bg } else { c.surface }).into()),
+        border: Border {
+            color: color(c.border),
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Obrys vzorku barvy na kartě Nastavení: bez něj by vzorek podobný kartě nebyl vidět. Proti ní
+/// má kontrast aspoň 3 : 1 (WCAG 1.4.11).
+pub fn swatch_outline(colors: &samar_theme::Colors) -> Rgba {
+    samar_theme::ensure_contrast(colors.border, colors.surface, 3.0)
+}
+
 /// Lišta (taby, stavový řádek, lišta úprav): plocha barvy `bars`, čára dole.
 pub fn bar(theme: &samar_theme::Theme) -> container::Style {
     container::Style {
@@ -167,6 +222,65 @@ pub fn field(
         placeholder: color(c.muted),
         value: color(c.fg),
         selection: color(c.selection),
+    }
+}
+
+/// Vstupní pole s chybnou hodnotou: rámeček barvy `error`.
+pub fn invalid_field(
+    theme: &samar_theme::Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let mut style = field(theme, status);
+    style.border.color = color(theme.colors.error);
+    style
+}
+
+/// Rozbalovací nabídka: stejné pozadí, rámeček a zaoblení jako [`field`].
+pub fn select(
+    theme: &samar_theme::Theme,
+    status: iced::widget::pick_list::Status,
+) -> iced::widget::pick_list::Style {
+    use iced::widget::pick_list::Status;
+    let c = &theme.colors;
+    let border = match status {
+        Status::Opened { .. } => color(c.accent),
+        Status::Hovered => color(c.muted),
+        Status::Active => color(c.border),
+    };
+    iced::widget::pick_list::Style {
+        text_color: color(c.fg),
+        placeholder_color: color(c.muted),
+        handle_color: color(c.muted),
+        background: color(c.bg).into(),
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+    }
+}
+
+/// Seznam rozbalovací nabídky; vybraná položka má plochu výběru jako v navigaci.
+pub fn select_menu(theme: &samar_theme::Theme) -> iced::widget::overlay::menu::Style {
+    let c = &theme.colors;
+    iced::widget::overlay::menu::Style {
+        background: color(c.surface).into(),
+        border: Border {
+            color: color(c.border),
+            width: 1.0,
+            radius: RADIUS_CONTROL.into(),
+        },
+        text_color: color(c.fg),
+        selected_text_color: color(c.heading),
+        selected_background: color(c.selection).into(),
+        shadow: iced::Shadow {
+            color: Color {
+                a: 0.3,
+                ..Color::BLACK
+            },
+            offset: iced::Vector::new(0.0, 4.0),
+            blur_radius: 12.0,
+        },
     }
 }
 
@@ -222,12 +336,19 @@ pub fn small_size(size: f32) -> f32 {
 /// barvou `accent`, aby bylo jasné, co Enter udělá (UX-04, UX-17).
 pub fn primary_button(theme: &samar_theme::Theme, status: button::Status) -> button::Style {
     let mut style = flat_button(theme, true, status);
+    let disabled = status == button::Status::Disabled;
     style.border = Border {
-        color: color(theme.colors.accent),
+        color: color(if disabled {
+            theme.colors.border
+        } else {
+            theme.colors.accent
+        }),
         width: 1.0,
         radius: RADIUS_CONTROL.into(),
     };
-    style.shadow = glow(theme, 1.0);
+    if !disabled {
+        style.shadow = glow(theme, 1.0);
+    }
     style
 }
 
@@ -301,6 +422,19 @@ mod tests {
         );
         assert!(samar_theme::contrast_ratio(rgba, light.colors.bg) >= samar_theme::MIN_CONTRAST);
         assert!((keyword.a - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn color_swatches_have_a_visible_outline_in_every_preset() {
+        for (name, _) in samar_theme::PRESETS {
+            let c = samar_theme::preset_colors(name).unwrap();
+            // Vybraný vzorek má obrys barvy nadpisů.
+            for outline in [swatch_outline(&c), c.heading] {
+                let ratio = samar_theme::contrast_ratio(outline, c.surface);
+                assert!(ratio >= 3.0, "{name}: {outline} má jen {ratio:.2} : 1");
+                assert_eq!(outline.a, 255, "{name}");
+            }
+        }
     }
 
     /// Text na řádku s kurzorem (Live Preview ukazuje zdroj) má v každé předvolbě proti pozadí

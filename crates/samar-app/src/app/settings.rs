@@ -1,10 +1,13 @@
 //! Nastavení (Ctrl+,, ADR 0010): generuje se ze schématu voleb jádra a modulů.
 //!
-//! Vykreslení je v `settings_view.rs`: levý panel je navigace (oddíly aplikace a skupiny modulů,
-//! `ModuleGroup`), uprostřed řádky voleb a vpravo živý náhled. Tady je stav okna a zprávy.
+//! Vykreslení je v `settings_view.rs`: dialog nad aplikací, vlevo navigace (oddíly aplikace
+//! a skupiny modulů, `ModuleGroup`), vpravo stránka s kartami voleb a živý náhled. Tady je stav
+//! okna a zprávy.
 //!
-//! - **Rozsah:** stránka ukazuje hodnoty zvolené vrstvy (tento vault, nebo všechny vaulty)
-//!   a do stejné vrstvy zapisuje. Volby jen globální a téma mají vrstvu pevnou.
+//! - **Rozsah** („Platí pro“, [`Scope`]): stránka ukazuje hodnoty otevřeného vaultu, jiného
+//!   známého vaultu, nebo všech vaultů a na stejné místo zapisuje. Volby jen globální mají vrstvu
+//!   pevnou. Zápis do jiného vaultu běžící aplikaci nemění.
+//! - **Karty:** volby stránek aplikace jsou rozdělené do pojmenovaných karet ([`CARDS`]).
 //! - **Rozepsaná pole:** text a číslo se uloží Enterem, přechodem jinam i zavřením Nastavení.
 //!   Neplatná hodnota odchod zastaví a ukáže se u ní chyba.
 //! - **Hledání** nerozlišuje diakritiku, slova dotazu hledá zvlášť a prochází volby (i vypnutých
@@ -15,14 +18,22 @@
 //! oddílu nebo modulu, ke kterému patří.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use iced::widget::{Space, button, column, container, row, text, text_input};
-use iced::{Element, Length, Task};
-use samar_core::settings::{Kind, Setting, Source, Value, lookup, validate, write_value};
-use samar_core::{ModuleGroup, Shortcut, fold_text};
+use iced::{Alignment, Element, Length, Task};
+use samar_core::settings::{
+    Kind, Layers, Setting, Source, Value, lookup, read_table, validate, write_value,
+};
+use samar_core::{ModuleGroup, Registry, Shortcut, Toggle, Vault, VaultConfig, fold_text};
 
+use super::focus_ring::{DialogFocus, FocusReport, Ring, nearest_offset, neighbours, stop_id};
+use super::keyring::SecretState;
 use super::modules::{EXTENSIONS, ModuleToggle, NOTE_TOOLBAR, TASKS, TEMPLATES};
-use super::{Message, Samar, keys};
+use super::notice::join_messages;
+use super::vaults::{KEYWORDS, VaultsMessage, VaultsPage};
+use super::{Message, Prompt, Samar, keys};
 use crate::editor_view::{Action, EditorState};
 use crate::icons::Icon;
 use crate::style;
@@ -31,15 +42,193 @@ pub(super) use samar_settings::{ALL_MODULES, PREVIEW_NOTE, PREVIEW_SECTIONS, THE
 
 /// Oddíly aplikace v navigaci (id, název, ikona). Id a názvy jsou stejné jako ve sdíleném
 /// `samar_settings::SECTIONS` (hlídá to test), jen „Plocha Domů“ je tu součástí Obecného
-/// ([`MERGED_SECTIONS`]).
-pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 6] = [
+/// ([`MERGED_SECTIONS`]) a [`VAULTS`] je jen na počítači.
+pub(super) const SAMAR_SECTIONS: [(&str, &str, Icon); 7] = [
     ("general", "Obecné", Icon::Sliders),
     ("appearance", "Vzhled", Icon::Palette),
     ("editor", "Editor", Icon::PenLine),
-    ("files", "Soubory a vault", Icon::FolderCog),
+    ("files", "Soubory a odkazy", Icon::FolderCog),
+    (VAULTS, "Vaulty", Icon::FolderOpen),
     ("keys", "Zkratky", Icon::Keyboard),
     ("about", "O aplikaci", Icon::Info),
 ];
+
+/// Stránka „O aplikaci“: v navigaci je až dole, za skupinami modulů.
+pub(super) const ABOUT: &str = "about";
+
+/// Stránka „Vaulty“: známé vaulty a jejich připojení (`vaults.rs`). Nemá volby ze schématu.
+pub(super) const VAULTS: &str = "vaults";
+
+/// Stránky bez „Platí pro“: nic na nich nezávisí na zvoleném rozsahu.
+pub(super) const UNSCOPED: [&str; 2] = [ABOUT, VAULTS];
+
+/// Volby dosavadního společného připojení. Čtou se dál (`sync_connections`), ale v Nastavení se
+/// neukazují: připojení má každý vault vlastní, na stránce Vaulty.
+const SHARED_CONNECTION: [&str; 8] = [
+    "sync.url",
+    "sync.user",
+    "sync.password",
+    "sync.allow-http",
+    "sync.encrypt",
+    "sync.passphrase",
+    "sync.interval",
+    "sync.settings",
+];
+
+/// Karta stránky aplikace: název a volby, které na ní jsou.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Card {
+    pub(super) page: &'static str,
+    pub(super) title: &'static str,
+    /// Klíče voleb a seznamů ([`BLOCKS`]) v pořadí zobrazení; klíč zakončený tečkou je předpona.
+    pub(super) keys: &'static [&'static str],
+}
+
+impl Card {
+    /// Patří volba nebo seznam `key` na tuto kartu?
+    pub(super) fn holds(&self, key: &str) -> bool {
+        self.keys.iter().any(|own| covers(own, key))
+    }
+}
+
+/// Odpovídá položka karty (`Card::keys`) klíči volby?
+pub(super) fn covers(own: &str, key: &str) -> bool {
+    own == key || (own.ends_with('.') && key.starts_with(own))
+}
+
+/// Karty stránek aplikace. Každá volba jádra patří právě do jedné (hlídá to test).
+pub(super) const CARDS: &[Card] = &[
+    Card {
+        page: "general",
+        title: "Spuštění",
+        keys: &[
+            samar_settings::RESTORE_KEY,
+            samar_settings::STARTUP_KEY,
+            "homepage",
+        ],
+    },
+    Card {
+        page: "appearance",
+        title: "Motiv",
+        keys: &["theme.preset"],
+    },
+    Card {
+        page: "appearance",
+        title: "Písmo",
+        keys: &["theme.font."],
+    },
+    Card {
+        page: "appearance",
+        title: "Barvy",
+        keys: &["theme.colors.", "formatting."],
+    },
+    Card {
+        page: "appearance",
+        title: "Pohyb a bubliny",
+        keys: &["appearance."],
+    },
+    Card {
+        page: "editor",
+        title: "Psaní",
+        keys: &[
+            "editor.mode",
+            "editor.indent",
+            "editor.wrap",
+            "editor.line-numbers",
+        ],
+    },
+    Card {
+        page: "editor",
+        title: "Šířka a ukládání",
+        keys: &["editor.line-width", "editor.autosave-delay"],
+    },
+    Card {
+        page: "editor",
+        title: "Režim podle složky",
+        keys: &["editor.rule"],
+    },
+    Card {
+        page: "files",
+        title: "Nové poznámky",
+        keys: &["new-notes.location", "new-notes.folder"],
+    },
+    Card {
+        page: "files",
+        title: "Odkazy",
+        keys: &["new-notes.link-format", "new-notes.link-path"],
+    },
+    Card {
+        page: "files",
+        title: "Přílohy a obrázky",
+        keys: &["attachments.folder", "images.network"],
+    },
+    Card {
+        page: "files",
+        title: "Index a mazání",
+        keys: &["index.exclude", "files.delete-to"],
+    },
+];
+
+/// Čím se stránka hledá vedle svého názvu a názvů karet: fráze ze začátků slov bez diakritiky.
+/// Dotaz musí trefit všechna slova fráze.
+const SYNONYMS: [(&str, &[&str]); 2] = [
+    (
+        "appearance",
+        &[
+            "motiv",
+            "tema",
+            "tmav",
+            "svetl",
+            "barv",
+            "dark",
+            "light",
+            "vzhled motiv",
+            "tmav motiv",
+            "svetl motiv",
+            "tmav rezim",
+            "svetl rezim",
+            "tmav tema",
+            "svetl tema",
+        ],
+    ),
+    (
+        VAULTS,
+        &[
+            "webdav",
+            "synchroni",
+            "odpoj",
+            "pripoj",
+            "smaz vault",
+            "zrus vault",
+            "odeb vault",
+            "odstran vault",
+            "odpoj vault",
+            "pripoj vault",
+            "pripoj webdav",
+        ],
+    ),
+];
+
+/// Odpovídá dotaz některé frázi stránky ze [`SYNONYMS`]?
+fn is_synonym(page: &str, words: &[String]) -> bool {
+    // Po dvou písmenech by se nabízela stránka téměř ke všemu.
+    let same = |word: &str, stem: &str| {
+        word.starts_with(stem) || (word.chars().count() > 2 && stem.starts_with(word))
+    };
+    SYNONYMS
+        .iter()
+        .filter(|(own, _)| *own == page)
+        .flat_map(|(_, phrases)| *phrases)
+        .any(|phrase| {
+            let stems: Vec<&str> = phrase.split(' ').collect();
+            stems
+                .iter()
+                .all(|stem| words.iter().any(|word| same(word, stem)))
+                && words
+                    .iter()
+                    .all(|word| stems.iter().any(|stem| same(word, stem)))
+        })
+}
 
 /// Oddíly schématu, které jsou v navigaci na počítači součástí jiného: oddíl a kam patří.
 const MERGED_SECTIONS: [(&str, &str); 1] = [("home", "general")];
@@ -110,13 +299,185 @@ const CORE_LABELS: [(&str, &str); 5] = [
 /// Volby jádra jsou ve sdíleném schématu (`samar-settings`), stejné na Androidu.
 pub(crate) use samar_settings::{core_schema, images_network_setting, line_numbers_setting};
 
-/// Kam se změny zapisují.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Pro co nastavení platí: odkud se hodnoty čtou a kam se změny zapisují.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Scope {
+    /// Otevřený vault; změny se hned projeví v aplikaci.
     #[default]
     Vault,
+    /// Všechny vaulty (globální `config.toml`).
     Global,
+    /// Jiný známý vault (jeho složka), aniž by se otevřel.
+    Other(PathBuf),
 }
+
+/// Co chtěl uživatel udělat, když ho zastavil dotaz na neuložené údaje ([`Unsaved`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum After {
+    /// Zavřít Nastavení.
+    Close,
+    /// Zavřít jen formulář připojení.
+    CloseForm,
+    /// Otevřít formulář připojení jiného vaultu.
+    Connect(PathBuf),
+    /// Přepnout „Platí pro“.
+    Scope(Scope),
+    /// Otevřít jiný vault.
+    Open(PathBuf),
+    /// Založit vault ve složce a otevřít ho.
+    Create(PathBuf),
+    /// Otevřít ukázkový vault.
+    OpenSample,
+    /// Zavřít celou aplikaci.
+    Exit,
+}
+
+/// Rozepsané údaje, které se neukládají samy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsaved {
+    /// Formulář připojení WebDAV.
+    Connection,
+    /// Seznamová volba ([`BLOCKS`]).
+    Block(&'static str),
+}
+
+impl Unsaved {
+    /// Otázka dialogu a vysvětlení.
+    pub(crate) fn question(self) -> (String, &'static str) {
+        match self {
+            Self::Connection => (
+                "Připojení není uložené".to_owned(),
+                "Údaje ve formuláři WebDAV se změnily a ještě se neuložily.",
+            ),
+            Self::Block(key) => {
+                let label = BLOCKS
+                    .iter()
+                    .find(|block| block.key == key)
+                    .map_or(key, |block| block.label);
+                (
+                    format!("Seznam „{label}“ není uložený"),
+                    "Text seznamu se změnil a ještě se neuložil.",
+                )
+            }
+        }
+    }
+
+    /// Zpráva tlačítka „Zahodit“.
+    pub(crate) fn discard(self) -> Message {
+        Message::Settings(SettingsMessage::DiscardUnsaved)
+    }
+}
+
+/// Nejdelší název vaultu v nabídce „Platí pro“ (znaky); delší se zkrátí uprostřed.
+const SCOPE_NAME_MAX: usize = 26;
+
+/// Zkrátí dlouhý název výpustkou uprostřed: začátek i konec odlišují podobné názvy a cesty.
+fn shorten(name: &str) -> String {
+    let count = name.chars().count();
+    if count <= SCOPE_NAME_MAX {
+        return name.to_owned();
+    }
+    let tail = (SCOPE_NAME_MAX - 1) / 2;
+    let head = SCOPE_NAME_MAX - 1 - tail;
+    let start: String = name.chars().take(head).collect();
+    let end: String = name.chars().skip(count - tail).collect();
+    format!("{}…{}", start.trim_end(), end.trim_start())
+}
+
+/// Položka nabídky „Platí pro“.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ScopeItem {
+    pub(super) scope: Scope,
+    pub(super) label: String,
+}
+
+impl std::fmt::Display for ScopeItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// Nabídka „Platí pro“: otevřený vault, další známé vaulty a všechny vaulty. Stejně pojmenované
+/// složky se rozliší nadřazenou složkou, a když ani ta nestačí, celou cestou.
+fn scope_items(open: Option<&Path>, others: &[PathBuf]) -> Vec<ScopeItem> {
+    let name = |path: &Path| {
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    };
+    let with_parent = |path: &Path| match path.parent().and_then(Path::file_name) {
+        Some(parent) => format!("{}/{}", parent.to_string_lossy(), name(path)),
+        None => path.display().to_string(),
+    };
+    let all: Vec<&Path> = open
+        .into_iter()
+        .chain(others.iter().map(PathBuf::as_path))
+        .collect();
+    let label = |path: &Path| {
+        let unique = |form: &dyn Fn(&Path) -> String| {
+            let own = form(path);
+            (all.iter().filter(|other| form(other) == own).count() == 1).then_some(own)
+        };
+        unique(&name)
+            .or_else(|| unique(&with_parent))
+            .unwrap_or_else(|| path.display().to_string())
+    };
+    let open = open.map(|path| ScopeItem {
+        scope: Scope::Vault,
+        label: format!("{} (otevřený)", shorten(&label(path))),
+    });
+    let others = others.iter().map(|path| ScopeItem {
+        scope: Scope::Other(path.clone()),
+        label: shorten(&label(path)),
+    });
+    open.into_iter()
+        .chain(others)
+        .chain([ScopeItem {
+            scope: Scope::Global,
+            label: "Všechny vaulty".to_owned(),
+        }])
+        .collect()
+}
+
+/// Nastavení jiného vaultu, než je otevřený ([`Scope::Other`]).
+#[derive(Debug)]
+pub(super) struct OtherVault {
+    vault: Vault,
+    layers: Layers,
+    /// Moduly podle `[modules]` tohoto vaultu; běžící aplikace se jimi neřídí.
+    modules: Registry,
+}
+
+impl OtherVault {
+    /// Načte nastavení vaultu stejnou cestou jako otevřený vault (`Workspace`).
+    fn load(path: &Path, global: Option<&Path>) -> Result<Self, String> {
+        let vault = Vault::open(path).map_err(|error| error.to_string())?;
+        let (config, layers, _) = VaultConfig::load_layered(global, &vault);
+        let mut modules = super::modules::registry();
+        modules.configure(&config.modules().0);
+        Ok(Self {
+            vault,
+            layers,
+            modules,
+        })
+    }
+}
+
+/// Klíč, pod kterým je v `SettingsWindow::errors` chyba načtení zvoleného vaultu.
+pub(super) const SCOPE_ERROR: &str = "scope";
+
+/// Vzhled nemá společnou hodnotu: s „Platí pro: Všechny vaulty“ se jen ukazuje.
+pub(super) const THEME_PER_VAULT: &str =
+    "Vzhled má každý vault vlastní. Vyber vault v „Platí pro“.";
+
+/// Je volba `key` v rozsahu `scope` jen ke čtení (vzhled všech vaultů)?
+pub(super) fn theme_locked(key: &str, scope: &Scope) -> bool {
+    *scope == Scope::Global && key.starts_with(THEME_PREFIX)
+}
+
+/// Jak dlouho odkaz „Kopírovat cestu“ potvrzuje, že cesta je ve schránce.
+pub(super) const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// Zpráva okna Nastavení.
 ///
@@ -124,7 +485,7 @@ pub(crate) enum Scope {
 #[derive(Debug, Clone)]
 pub(crate) enum SettingsMessage {
     Close,
-    /// Esc: zavře nabídku, vymaže hledání, v malém okně se vrátí na oddíly, nebo zavře Nastavení.
+    /// Esc: zavře nabídku, vymaže hledání, zavře formulář připojení, v malém okně se vrátí na oddíly, nebo zavře Nastavení.
     Escape,
     /// Oddíl aplikace, skupina modulů, nebo modul (otevře jeho skupinu a rozbalí ho).
     Section(&'static str),
@@ -140,11 +501,15 @@ pub(crate) enum SettingsMessage {
     Discard(&'static str),
     /// Okamžitá změna (zaškrtávátko, výběr).
     Set(&'static str, Value),
-    /// Návrat k výchozí hodnotě (odebrání ze souboru).
+    /// Návrat k výchozí hodnotě (odebrání ze souboru). U tajné volby se nejdřív zeptá.
     Reset(&'static str),
+    /// Zjistí znovu, jestli je tajná volba uložená; zamčenou klíčenku nechá odemknout.
+    SecretCheck(&'static str),
     /// Úprava textu seznamové volby (`BLOCKS`) a její uložení.
     BlockEdit(&'static str, iced::widget::text_editor::Action),
     BlockSave(&'static str),
+    /// Tlačítko „Zahodit“ v dotazu na neuložené údaje.
+    DiscardUnsaved,
     KeyDraft(&'static str, String),
     KeyCommit(&'static str),
     KeyReset(&'static str),
@@ -169,14 +534,24 @@ pub(crate) enum SettingsMessage {
     Preview(Action),
     /// Malé okno (telefon): ukázat seznam oddílů místo voleb.
     ShowNav,
+    /// Stránka Vaulty.
+    Vaults(VaultsMessage),
+    /// Klik dal zastávce kruhu fokusu fokus (`true`), nebo jí ho vzal.
+    RingPressed(iced::widget::Id, bool),
+    /// Fokus se přesunul klávesnicí nebo programem.
+    RingMoved(FocusReport),
+    /// Klávesa po kliku ukázala rámeček fokusu.
+    RingShown,
 }
 
 /// Kam se má po překreslení posunout obsah.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScrollTarget {
     Top,
-    /// Na řádek zvýrazněné volby nebo modulu.
+    /// Na řádek zvýrazněné volby nebo modulu, jen když není celý vidět, a co nejméně.
     Focus,
+    /// Totéž na jiné stránce: počítá se od jejího začátku.
+    Jump,
 }
 
 /// Poslední změna pole psaním: umí vrátit znak, který pole vložilo zároveň se zkratkou.
@@ -195,6 +570,12 @@ pub(crate) struct SettingsWindow {
     pub(super) section: &'static str,
     pub(super) search: String,
     pub(super) scope: Scope,
+    /// Nabídka „Platí pro“; sestaví se při otevření, ať se při kreslení nesahá na disk.
+    pub(super) scopes: Vec<ScopeItem>,
+    /// Načtený jiný vault, je-li zvolený ([`Scope::Other`]).
+    other: Option<OtherVault>,
+    /// Globální vrstva, když není otevřený žádný vault.
+    global: Layers,
     pub(super) drafts: HashMap<&'static str, String>,
     pub(super) errors: HashMap<&'static str, String>,
     pub(super) key_drafts: HashMap<&'static str, String>,
@@ -203,20 +584,51 @@ pub(crate) struct SettingsWindow {
     pub(super) recording: Option<&'static str>,
     /// Volba, modul nebo akce zvýrazněná po přechodu odjinud.
     pub(super) focus: Option<&'static str>,
+    /// Pole s neplatnou hodnotou, které zastavilo odchod nebo zavření; do opravy to vysvětluje.
+    pub(super) blocked: Option<&'static str>,
     /// Posun obsahu, provede se po překreslení.
     pub(super) scroll: Option<ScrollTarget>,
+    /// Text seznamových voleb, jak je v souboru; jiný text v poli je rozepsaný.
+    block_base: HashMap<&'static str, String>,
     /// Vrátit klávesnici do pole hledání.
     refocus: bool,
+    /// Prvek ovládaný klávesnicí (`focus_ring`).
+    pub(super) ring: Ring,
+    /// Nad oknem se otevřel dialog: žádné pole nesmí dál brát klávesy.
+    pub(super) blur: bool,
     /// Je otevřený rozbalovací seznam některé volby?
     menu_open: bool,
-    /// Roste, když má Esc zavřít rozbalovací seznam (seznam pak dostane nový stav).
+    /// Roste, když má Esc nebo Tab zavřít rozbalovací seznam bez výběru.
     pub(super) menu_epoch: usize,
     /// Malé okno (telefon): místo voleb je vidět seznam oddílů.
     pub(super) nav_open: bool,
+    /// Stránka Vaulty: známé vaulty a formulář připojení.
+    pub(super) vaults: VaultsPage,
+    /// Co o tajných volbách řekla klíčenka; čitelnou hodnotu v souboru přidá
+    /// `Samar::option_secret`.
+    pub(super) secrets: BTreeMap<&'static str, SecretState>,
+    /// Právě zkopírovaná cesta a do kdy to její odkaz potvrzuje.
+    pub(super) copied: Option<(String, Instant)>,
+    /// Hlášky zavřené křížkem: totéž varování k nastavení se po dalším načtení znovu neukáže.
+    pub(super) dismissed: BTreeSet<String>,
     /// Živý náhled: ukázková poznámka v editoru aplikace (režim čtení nebo zdroj).
     pub(super) preview: Option<EditorState>,
     /// Písmo a velikost, se kterými náhled vznikl (při změně se postaví znovu).
     preview_font: Option<(iced::Font, f32)>,
+}
+
+impl SettingsWindow {
+    /// Pole `key` už nemá rozepsanou hodnotu ani chybu. Zastavilo-li odchod, přestane být
+    /// zvýrazněné.
+    fn settled(&mut self, key: &'static str) {
+        self.errors.remove(key);
+        self.drafts.remove(key);
+        self.key_drafts.remove(key);
+        if self.blocked == Some(key) {
+            self.blocked = None;
+            self.focus.take_if(|focus| *focus == key);
+        }
+    }
 }
 
 /// Co si Nastavení pamatuje do konce běhu aplikace.
@@ -281,6 +693,11 @@ pub(super) struct HitGroup {
 }
 
 impl HitGroup {
+    /// Jen klávesové zkratky, které dotaz našel podle akce. Patří až za stránky a volby.
+    fn only_shortcuts(&self) -> bool {
+        self.page == "keys" && self.page_rank.is_none()
+    }
+
     fn best(&self) -> u8 {
         self.items
             .first()
@@ -320,7 +737,7 @@ fn query_words(query: &str) -> Vec<String> {
     query.split_whitespace().map(fold_text).collect()
 }
 
-/// Volba pro pick_list.
+/// Možnost rozbalovací nabídky.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ChoiceItem {
     pub(super) value: &'static str,
@@ -344,14 +761,23 @@ impl Samar {
         schema
     }
 
+    /// Schéma bez voleb, které v Nastavení nemají řádek ([`SHARED_CONNECTION`]).
+    pub(super) fn shown_schema(&self) -> Vec<Setting> {
+        let mut schema = self.schema();
+        schema.retain(|setting| !SHARED_CONNECTION.contains(&setting.key));
+        schema
+    }
+
     pub(super) fn open_settings(&mut self) -> Task<Message> {
         self.overlay = None;
         self.task_dialog = None;
         // Otevřené Nastavení si nechá oddíl a rozepsané hodnoty.
         if self.settings.is_none() {
             let section = self.settings_memory.section;
+            let scopes = self.scope_choices();
             self.settings = Some(SettingsWindow {
                 section,
+                scopes,
                 scope: if self.workspace.is_some() {
                     Scope::Vault
                 } else {
@@ -360,12 +786,167 @@ impl Samar {
                 nav_open: true,
                 ..SettingsWindow::default()
             });
-            if self.page_blocks(section).next().is_some() {
-                self.load_blocks();
+            self.refresh_settings_layers();
+            self.reload_blocks();
+            if section == VAULTS {
+                self.refresh_vaults();
             }
         }
+        self.check_secret_options();
         self.editor.set_suspended(true);
         iced::widget::operation::focus(search_id())
+    }
+
+    /// Tajné volby, které může zvolená stránka nebo hledání ukázat a jejichž stav se ještě
+    /// nezjišťoval.
+    pub(super) fn unknown_secret_options(&self) -> Vec<&'static str> {
+        let Some(window) = &self.settings else {
+            return Vec::new();
+        };
+        let mut keys = crate::secrets::SECRET_KEYS.to_vec();
+        keys.retain(|key| !SHARED_CONNECTION.contains(key) && !window.secrets.contains_key(key));
+        if keys.is_empty() || !window.search.trim().is_empty() {
+            return keys;
+        }
+        let schema = self.schema();
+        keys.retain(|key| {
+            schema
+                .iter()
+                .any(|s| s.key == *key && self.page_of(s.section) == Some(window.section))
+        });
+        keys
+    }
+
+    /// Je řádek volby `key` na zvolené stránce nebo ve výsledcích hledání?
+    pub(super) fn option_shown(&self, key: &str) -> bool {
+        let Some(window) = &self.settings else {
+            return false;
+        };
+        if !window.search.trim().is_empty() {
+            return self.settings_hits(&window.search).iter().any(|group| {
+                let mut hits = group.items.iter();
+                hits.any(|(_, hit)| matches!(hit, Hit::Setting(s) if s.key == key))
+            });
+        }
+        let schema = self.shown_schema();
+        let Some(setting) = schema.iter().find(|s| s.key == key) else {
+            return false;
+        };
+        let section = setting.section;
+        self.page_of(section) == Some(window.section)
+            && (self.modules.manifest(section).is_none()
+                || self.module_open(window, section, &schema))
+    }
+
+    /// Nabídka „Platí pro“: otevřený vault, známé vaulty, které na disku jsou, a všechny vaulty.
+    fn scope_choices(&self) -> Vec<ScopeItem> {
+        let open = self.workspace.as_ref().map(|ws| ws.vault().root());
+        let others: Vec<PathBuf> = self
+            .recent
+            .paths()
+            .iter()
+            .filter(|path| Some(path.as_path()) != open && path.is_dir())
+            .cloned()
+            .collect();
+        scope_items(open, &others)
+    }
+
+    /// Globální `config.toml`: podle otevřeného vaultu, bez něj ten, se kterým se vaulty otevírají.
+    fn global_file(&self) -> Option<PathBuf> {
+        match &self.workspace {
+            Some(workspace) => workspace.config_files().0.map(ToOwned::to_owned),
+            None => self.global_config.clone(),
+        }
+    }
+
+    /// Znovu načte vrstvy, které nedrží otevřený vault: jiný zvolený vault a bez vaultu globální
+    /// soubor. Nejde-li jiný vault přečíst, okno se vrátí k výchozímu rozsahu a řekne proč.
+    fn refresh_settings_layers(&mut self) {
+        let global = self.global_file();
+        let opened = self.workspace.is_some();
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        window.global = Layers {
+            global: global
+                .as_deref()
+                .filter(|_| !opened)
+                .and_then(|file| read_table(file).ok())
+                .unwrap_or_default(),
+            vault: toml::Table::new(),
+        };
+        window.other = None;
+        let Scope::Other(path) = &window.scope else {
+            return;
+        };
+        match OtherVault::load(path, global.as_deref()) {
+            Ok(other) => window.other = Some(other),
+            Err(error) => {
+                window.scope = if opened { Scope::Vault } else { Scope::Global };
+                // Rozepsané hodnoty patřily jinému vaultu, do tohoto se zapsat nesmí.
+                window.drafts.clear();
+                window.key_drafts.clear();
+                window.errors.clear();
+                window.errors.insert(SCOPE_ERROR, error);
+                self.reload_blocks();
+            }
+        }
+    }
+
+    /// Pod otevřeným Nastavením se otevřel vault: okno ukáže jeho nastavení.
+    pub(super) fn settings_vault_opened(&mut self) {
+        let scopes = self.scope_choices();
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        window.scope = Scope::Vault;
+        window.scopes = scopes;
+        window.drafts.clear();
+        window.key_drafts.clear();
+        window.errors.clear();
+        let vaults = window.section == VAULTS;
+        self.refresh_settings_layers();
+        self.reload_blocks();
+        if vaults {
+            self.refresh_vaults();
+        }
+    }
+
+    /// Vault zmizel ze seznamu známých: nabídka „Platí pro“ ho už nenabízí, a ukazovalo-li okno
+    /// právě jeho nastavení, vrátí se k výchozímu rozsahu.
+    pub(super) fn settings_vault_forgotten(&mut self, vault: &Path) {
+        let scopes = self.scope_choices();
+        let opened = self.workspace.is_some();
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        window.scopes = scopes;
+        if matches!(&window.scope, Scope::Other(path) if path == vault) {
+            let scope = if opened { Scope::Vault } else { Scope::Global };
+            self.settings_message(SettingsMessage::Scope(scope));
+        }
+    }
+
+    /// Vrstvy nastavení, ze kterých rozsah `scope` čte hodnoty.
+    pub(super) fn layers_for(&self, scope: &Scope) -> Option<&Layers> {
+        let window = self.settings.as_ref();
+        match scope {
+            Scope::Other(_) => window?.other.as_ref().map(|other| &other.layers),
+            Scope::Vault | Scope::Global => self
+                .workspace
+                .as_ref()
+                .map(crate::workspace::Workspace::layers)
+                .or_else(|| window.map(|window| &window.global)),
+        }
+    }
+
+    /// Moduly, které stránka ukazuje: jiného vaultu, je-li zvolený, jinak běžící aplikace.
+    pub(super) fn shown_modules(&self) -> &Registry {
+        self.settings
+            .as_ref()
+            .filter(|window| matches!(window.scope, Scope::Other(_)))
+            .and_then(|window| window.other.as_ref())
+            .map_or(&self.modules, |other| &other.modules)
     }
 
     /// Zkratka Nastavení (Ctrl+,) v otevřeném Nastavení ho zavře. `typed` = stisk zároveň
@@ -391,14 +972,18 @@ impl Samar {
         self.settings_update(SettingsMessage::Close)
     }
 
-    /// Zavře Nastavení, uloží rozepsaná pole a vrátí klávesnici editoru. `false` = některé pole
-    /// má neplatnou hodnotu, Nastavení zůstalo otevřené a ukazuje ji.
+    /// Zavře Nastavení, uloží rozepsaná pole a vrátí klávesnici editoru. `false` = Nastavení
+    /// zůstalo otevřené: některé pole má neplatnou hodnotu, něco se neuložilo samo (zeptá se)
+    /// nebo se připojení teprve ukládá (zavře se po uložení).
     pub(super) fn close_settings(&mut self) -> bool {
         if self.settings.is_none() {
             return true;
         }
         if let Some(key) = self.flush_drafts(None) {
-            self.reveal(key);
+            self.refuse_leaving(key);
+            return false;
+        }
+        if self.ask_unsaved(After::Close) || self.close_after_saving() {
             return false;
         }
         self.settings = None;
@@ -406,12 +991,107 @@ impl Samar {
         true
     }
 
+    /// Rozepsané údaje, které by akce `next` zahodila.
+    fn unsaved_for(&self, next: &After) -> Option<Unsaved> {
+        let form = !matches!(next, After::Scope(_));
+        if form && self.vault_form_changed() {
+            return Some(Unsaved::Connection);
+        }
+        let blocks = !matches!(next, After::CloseForm | After::Connect(_));
+        BLOCKS
+            .iter()
+            .find(|block| blocks && self.block_changed(block.key))
+            .map(|block| Unsaved::Block(block.key))
+    }
+
+    /// Ukáže rozepsané údaje, které by akce `next` zahodila, a zeptá se, co s nimi. `false` =
+    /// nic takového není, akce může pokračovat.
+    pub(super) fn ask_unsaved(&mut self, next: After) -> bool {
+        if self.settings.is_none() {
+            return false;
+        }
+        let Some(what) = self.unsaved_for(&next) else {
+            return false;
+        };
+        match what {
+            // Formulář ovládaný klávesnicí je vidět a fokus se po dotazu vrátí, kde byl.
+            Unsaved::Connection
+                if self.vault_form_shown()
+                    && self.settings.as_ref().is_some_and(|w| w.ring.at.is_some()) => {}
+            Unsaved::Connection => self.show_vault_form(),
+            Unsaved::Block(key) => self.reveal(key),
+        }
+        self.ask_over_settings(Prompt::UnsavedSettings { what, next });
+        true
+    }
+
+    /// Dialog nad Nastavením.
+    pub(super) fn ask_over_settings(&mut self, prompt: Prompt) {
+        self.prompt = Some(prompt);
+        // Stará stavová hláška do dialogu nepatří (stejně jako u ostatních dialogů).
+        self.notice = None;
+        self.editor.set_suspended(true);
+        if let Some(window) = &mut self.settings {
+            window.blur = true;
+        }
+    }
+
+    /// „Uložit“ v dotazu na neuložené údaje: uloží je a dokončí `next`. Co uložit nejde, zůstane
+    /// rozepsané i s chybou.
+    pub(super) fn save_unsaved(&mut self, what: Unsaved, next: After) -> Task<Message> {
+        let task = match what {
+            // Připojení se ukládá na pozadí, `next` přijde po něm.
+            Unsaved::Connection => {
+                self.save_vault_form(Some(next));
+                Task::none()
+            }
+            Unsaved::Block(key) if self.save_block(key) => self.continue_after(next),
+            Unsaved::Block(key) => {
+                self.reveal(key);
+                Task::none()
+            }
+        };
+        Task::batch([task, self.settings_effects()])
+    }
+
+    /// „Zahodit“ v dotazu na neuložené údaje.
+    fn discard_unsaved(&mut self) -> Task<Message> {
+        let Some(Prompt::UnsavedSettings { what, next }) = self
+            .prompt
+            .take_if(|p| matches!(p, Prompt::UnsavedSettings { .. }))
+        else {
+            return Task::none();
+        };
+        match what {
+            Unsaved::Connection => self.drop_vault_form(),
+            Unsaved::Block(key) => {
+                self.forget_block(key);
+                self.load_blocks();
+            }
+        }
+        self.continue_after(next)
+    }
+
+    /// Dokončí akci, kterou zastavil dotaz na neuložené údaje (může se zeptat na další).
+    pub(super) fn continue_after(&mut self, next: After) -> Task<Message> {
+        match next {
+            After::Close => {
+                self.close_settings();
+            }
+            After::CloseForm => self.drop_vault_form(),
+            After::Connect(vault) => self.vaults_message(VaultsMessage::Connect(vault)),
+            After::Scope(scope) => self.settings_message(SettingsMessage::Scope(scope)),
+            After::Open(path) => return self.update(Message::OpenVault(path)),
+            After::Create(path) => return self.update(Message::CreateVault(path)),
+            After::OpenSample => return self.update(Message::OpenSampleVault),
+            After::Exit => return self.close_requested(),
+        }
+        Task::none()
+    }
+
     /// Je nad Nastavením dialog, nabídka nebo paleta?
     fn settings_covered(&self) -> bool {
-        self.overlay.is_some()
-            || self.prompt.is_some()
-            || self.menu.is_some()
-            || self.editor_menu.is_some()
+        self.overlay_open()
     }
 
     /// Mají šipky přepínat oddíly Nastavení? Jen bez dialogu, nabídky a rozepsaného hledání.
@@ -419,10 +1099,12 @@ impl Samar {
         self.settings.as_ref().is_some_and(|window| {
             window.search.trim().is_empty() && window.recording.is_none() && !window.menu_open
         }) && !self.settings_covered()
+            && !self.vault_form_shown()
     }
 
-    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí pole (hledání, čísla, texty).
-    /// Opuštěné pole se uloží. Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic
+    /// Tab a Shift+Tab v Nastavení: fokus na další nebo předchozí ovládací prvek (`focus_ring`).
+    /// Krouží jen v dialogu, do aplikace pod ním neuteče. Opuštěné pole se uloží, otevřená
+    /// nabídka se zavře bez výběru. Bez otevřeného Nastavení, s dialogem nebo při záznamu zkratky nic
     /// nedělá.
     pub(super) fn settings_tab(
         &mut self,
@@ -441,11 +1123,15 @@ impl Samar {
             return None;
         }
         self.flush_drafts(None);
-        Some(if modifiers.shift() {
-            iced::widget::operation::focus_previous()
-        } else {
-            iced::widget::operation::focus_next()
-        })
+        if let Some(window) = &mut self.settings {
+            window.ring.quiet = false;
+            if std::mem::take(&mut window.menu_open) {
+                window.menu_epoch = window.menu_epoch.wrapping_add(1);
+            }
+        }
+        Some(iced::advanced::widget::operate(DialogFocus::step(
+            modifiers.shift(),
+        )))
     }
 
     /// Po kliku mimo rozepsané pole ho uloží: Iced 0.14 ztrátu klávesnice nehlásí, takže se
@@ -475,12 +1161,14 @@ impl Samar {
             .filter(|group| self.modules.manifests().any(|m| m.group == *group))
     }
 
-    /// Stránky v pořadí navigace: oddíly aplikace a skupiny modulů.
+    /// Stránky v pořadí navigace: oddíly aplikace, skupiny modulů a dole „O aplikaci“.
     pub(super) fn nav_order(&self) -> Vec<&'static str> {
         SAMAR_SECTIONS
             .iter()
             .map(|(id, _, _)| *id)
+            .filter(|id| *id != ABOUT)
             .chain(self.module_groups().map(ModuleGroup::id))
+            .chain([ABOUT])
             .collect()
     }
 
@@ -524,25 +1212,24 @@ impl Samar {
             .filter(move |block| self.page_of(block.section) == Some(page))
     }
 
-    /// Dá se na stránce `page` volit rozsah? Jen když na ní je aspoň jedna volba, kterou jde
-    /// zapsat do vaultu i globálně.
+    /// Má stránka `page` nabídku „Platí pro“? Jen když je z čeho vybírat a na stránce je něco,
+    /// co se mezi vaulty liší (volby, zkratky, vzhled, zapnutí modulů).
     pub(super) fn has_scope_switch(&self, page: &str, schema: &[Setting]) -> bool {
-        self.workspace.is_some()
-            && match page {
-                "keys" => true,
-                "about" => false,
-                _ => {
-                    self.page_blocks(page).next().is_some()
-                        || schema
-                            .iter()
-                            .any(|s| scoped(s.key) && self.page_of(s.section) == Some(page))
-                }
-            }
+        !UNSCOPED.contains(&page)
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|window| window.scopes.len() > 1)
+            && (page == "keys"
+                || ModuleGroup::from_id(page).is_some()
+                || schema.iter().any(|s| {
+                    !super::modules::global_only(s.key) && self.page_of(s.section) == Some(page)
+                }))
     }
 
     /// Hodnota volby v rozsahu `scope`. Téma je vždy z `theme.toml` vaultu a volby jen globální
     /// vždy z globálního souboru (hodnota z vaultu se nepoužije, #136).
-    pub(super) fn option_state(&self, setting: &Setting, scope: Scope) -> OptionState {
+    pub(super) fn option_state(&self, setting: &Setting, scope: &Scope) -> OptionState {
         let key = setting.key;
         let unset_differs = UNSET_DIFFERS.contains(&key);
         let state = |value: Value, own: bool| OptionState {
@@ -557,13 +1244,14 @@ impl Samar {
             vault_value: None,
         };
         if let Some(theme_key) = key.strip_prefix(THEME_PREFIX) {
-            let (value, source) = self.theme_value(setting, theme_key);
-            return state(value, source != Source::Default);
+            let (value, source) = self.theme_value(setting, theme_key, scope);
+            let mut state = state(value, source != Source::Default);
+            state.reset = state.reset.filter(|_| !theme_locked(key, scope));
+            return state;
         }
-        let Some(workspace) = &self.workspace else {
+        let Some(layers) = self.layers_for(scope) else {
             return state(setting.default.clone(), false);
         };
-        let layers = workspace.layers();
         let (global, global_source) = layers.global_value(setting);
         let global_set = global_source == Source::Global;
         if super::modules::global_only(key) {
@@ -576,7 +1264,7 @@ impl Samar {
                 vault_value: in_vault.then_some(value),
                 ..state(global, global_set)
             },
-            Scope::Vault => {
+            Scope::Vault | Scope::Other(_) => {
                 let inherited = !in_vault && value != setting.default;
                 let mut state = state(value, in_vault);
                 state.inherited = inherited;
@@ -592,7 +1280,7 @@ impl Samar {
     fn settings_scope(&self) -> Scope {
         self.settings
             .as_ref()
-            .map_or(Scope::Vault, |window| window.scope)
+            .map_or(Scope::Vault, |window| window.scope.clone())
     }
 
     /// Výsledky hledání po stránkách, nejlepší shoda první (pak pořadí navigace).
@@ -601,9 +1289,11 @@ impl Samar {
         if words.is_empty() {
             return Vec::new();
         }
-        let schema = self.schema();
+        let schema = self.shown_schema();
         let shortcuts = self.effective_shortcuts().0;
         let mut groups: Vec<HitGroup> = Vec::new();
+        let better = |a: Option<u8>, b: Option<u8>| a.into_iter().chain(b).min();
+        let title_rank = |title: &str| match_rank(&words, title, &[], "").map(|rank| rank.max(1));
         for page in self.nav_order() {
             let mut items: Vec<(u8, Hit)> = Vec::new();
             let mut push = |rank: Option<u8>, hit: Hit| {
@@ -621,6 +1311,13 @@ impl Samar {
             };
             let block_rank = |block: &Block, module: &str| {
                 match_rank(&words, block.label, &[block.description, block.key], module)
+            };
+            // Název karty najde stránku i všechno, co na kartě je.
+            let card_rank = |key: &str| {
+                CARDS
+                    .iter()
+                    .find(|card| card.page == page && card.holds(key))
+                    .and_then(|card| title_rank(card.title))
             };
             if let Some(group) = ModuleGroup::from_id(page) {
                 for manifest in self.modules.manifests().filter(|m| m.group == group) {
@@ -648,10 +1345,16 @@ impl Samar {
                     self.modules.manifest(s.section).is_none()
                         && self.page_of(s.section) == Some(page)
                 }) {
-                    push(setting_rank(setting, ""), Hit::Setting(setting.clone()));
+                    push(
+                        better(setting_rank(setting, ""), card_rank(setting.key)),
+                        Hit::Setting(setting.clone()),
+                    );
                 }
                 for block in self.page_blocks(page) {
-                    push(block_rank(block, ""), Hit::Block(block));
+                    push(
+                        better(block_rank(block, ""), card_rank(block.key)),
+                        Hit::Block(block),
+                    );
                 }
             }
             if page == "keys" {
@@ -671,7 +1374,17 @@ impl Samar {
                 }
             }
             items.sort_by_key(|(rank, _)| *rank);
-            let page_rank = match_rank(&words, self.section_title(page), &[], "");
+            let keywords: &[&str] = if page == VAULTS { &[KEYWORDS] } else { &[] };
+            let page_rank = match_rank(&words, self.section_title(page), keywords, "")
+                .into_iter()
+                .chain(is_synonym(page, &words).then_some(1))
+                .chain(
+                    CARDS
+                        .iter()
+                        .filter(|card| card.page == page)
+                        .filter_map(|card| title_rank(card.title)),
+                )
+                .min();
             if page_rank.is_some() || !items.is_empty() {
                 groups.push(HitGroup {
                     page,
@@ -681,14 +1394,63 @@ impl Samar {
             }
         }
         // Při stejné shodě má přednost stránka, jejíž vlastní název dotazu odpovídá.
-        groups.sort_by_key(|group| (group.best(), group.page_rank != Some(group.best())));
+        groups.sort_by_key(|group| {
+            (
+                group.only_shortcuts(),
+                group.best(),
+                group.page_rank != Some(group.best()),
+            )
+        });
         groups
     }
 
     /// Zpráva Nastavení, posun obsahu (nová stránka začne nahoře, skok dojede na řádek)
     /// a klávesnice zpět do hledání.
     pub(super) fn settings_update(&mut self, message: SettingsMessage) -> Task<Message> {
+        // Pohyb fokusu okno nemění a rozepsaná pole neukládá.
+        let message = match (message, &mut self.settings) {
+            (SettingsMessage::RingPressed(id, pressed), Some(window)) => {
+                if pressed {
+                    window.ring.at = Some(id);
+                    window.ring.quiet = true;
+                } else if window.ring.at.as_ref() == Some(&id) {
+                    window.ring.at = None;
+                }
+                return Task::none();
+            }
+            (SettingsMessage::RingMoved(report), Some(window)) => {
+                window.ring.at = report.at;
+                window.ring.order = report.order;
+                return Task::none();
+            }
+            (SettingsMessage::RingShown, Some(window)) => {
+                window.ring.quiet = false;
+                return Task::none();
+            }
+            (message, _) => message,
+        };
+        // Náhled hlásí jen rozměry a posun, prvky okna se s ním nemění.
+        if !matches!(message, SettingsMessage::Preview(_)) {
+            self.check_ring();
+        }
+        if matches!(message, SettingsMessage::DiscardUnsaved) {
+            let task = self.discard_unsaved();
+            return Task::batch([task, self.settings_effects()]);
+        }
         self.settings_message(message);
+        self.settings_effects()
+    }
+
+    /// Okno se změnilo: `settings_effects` pak ověří, že prvek s fokusem nezmizel.
+    pub(super) fn check_ring(&mut self) {
+        if let Some(window) = &mut self.settings {
+            window.ring.check = true;
+        }
+    }
+
+    /// Posun obsahu a klávesnice, o které si řekla poslední změna okna.
+    pub(super) fn settings_effects(&mut self) -> Task<Message> {
+        self.check_secret_options();
         let Some(window) = &mut self.settings else {
             return Task::none();
         };
@@ -699,11 +1461,44 @@ impl Samar {
                 iced::widget::operation::AbsoluteOffset { x: 0.0, y: 0.0 },
             ),
             Some(ScrollTarget::Focus) => iced::advanced::widget::operate(ScrollToFocus::default()),
+            Some(ScrollTarget::Jump) => iced::advanced::widget::operate(ScrollToFocus::jump()),
         };
-        let focus = if std::mem::take(&mut window.refocus) {
-            iced::widget::operation::focus(search_id())
+        // Pod dialogem se psát nedá; prvek si klávesnici vezme, až se dialog zavře.
+        let prompt = self.prompt.is_some();
+        let covering = prompt && !window.ring.covered;
+        if window.ring.covered && !prompt {
+            window.ring.check = true;
+        }
+        window.ring.covered = prompt;
+        if std::mem::take(&mut window.blur) || covering {
+            return Task::batch([
+                scroll,
+                iced::advanced::widget::operate(
+                    iced::advanced::widget::operation::focusable::unfocus(),
+                ),
+            ]);
+        }
+        if prompt {
+            return scroll;
+        }
+        let target = if std::mem::take(&mut window.refocus) {
+            Some(search_id())
         } else {
-            Task::none()
+            window.vaults.take_focus()
+        };
+        let next = window.ring.next.take();
+        let enter = std::mem::take(&mut window.ring.enter);
+        let quiet = window.ring.quiet;
+        let check = std::mem::take(&mut window.ring.check);
+        let focus = match (target.or(next), &window.ring.at) {
+            (id, _) if enter => {
+                iced::advanced::widget::operate(DialogFocus::enter(id).quiet(quiet))
+            }
+            (Some(id), _) => iced::advanced::widget::operate(DialogFocus::go(id).quiet(quiet)),
+            (None, Some(at)) if check => iced::advanced::widget::operate(
+                DialogFocus::restore(at.clone(), window.ring.order.clone()).quiet(quiet),
+            ),
+            _ => Task::none(),
         };
         Task::batch([scroll, focus])
     }
@@ -753,25 +1548,64 @@ impl Samar {
         let Some(window) = &mut self.settings else {
             return;
         };
-        let entered = window.section != page;
+        let moved = window.section != page || !window.search.trim().is_empty();
         window.section = page;
         window.search.clear();
         window.focus = module;
         window.recording = None;
         window.menu_open = false;
         window.nav_open = false;
-        window.scroll = Some(if module.is_some() {
-            ScrollTarget::Focus
-        } else {
-            ScrollTarget::Top
+        window.scroll = Some(match module {
+            Some(_) if moved => ScrollTarget::Jump,
+            Some(_) => ScrollTarget::Focus,
+            None => ScrollTarget::Top,
         });
         self.settings_memory.section = page;
         if let Some(module) = module {
             self.settings_memory.expanded.insert(module);
         }
-        // Skok v rámci stránky (hledání, neplatná hodnota jiné volby) rozepsaný text nechá.
-        if entered && self.page_blocks(page).next().is_some() {
+        // Rozepsaný text seznamů zůstane, dokud se Nastavení nezavře.
+        if self.page_blocks(page).next().is_some() {
             self.load_blocks();
+        }
+        if page == VAULTS {
+            self.refresh_vaults();
+        }
+    }
+
+    /// Zastávka modulu: hlavička, když jde rozbalit, jinak jeho přepínač.
+    fn module_stop(&self, id: &'static str) -> iced::widget::Id {
+        let opens = self.shown_modules().is_enabled(id) && self.module_has_settings(id);
+        stop_id(if opens { "module" } else { "switch" }, id)
+    }
+
+    /// Po otevření oddílu klávesnicí přejde fokus na jeho položku v navigaci, u modulu na jeho
+    /// hlavičku.
+    fn follow_section(&mut self, section: &'static str) {
+        let module = self
+            .modules
+            .manifest(section)
+            .map(|manifest| self.module_stop(manifest.id));
+        if let Some(window) = &mut self.settings {
+            let id = module.unwrap_or_else(|| stop_id("nav", window.section));
+            window.ring.follow(id);
+        }
+    }
+
+    /// Skok z pole hledání: fokus dostane nalezený prvek `id`, jinak první prvek stránky.
+    fn enter_page(&mut self, id: Option<iced::widget::Id>) {
+        if let Some(window) = &mut self.settings {
+            window.ring.next = id;
+            window.ring.enter = true;
+            window.ring.quiet = false;
+        }
+    }
+
+    /// Odejít od neplatné hodnoty pole `key` nejde: ukáže ho i s chybou a vysvětlením.
+    fn refuse_leaving(&mut self, key: &'static str) {
+        self.reveal(key);
+        if let Some(window) = &mut self.settings {
+            window.blocked = Some(key);
         }
     }
 
@@ -793,10 +1627,21 @@ impl Samar {
         let Some(section) = section else {
             return;
         };
+        let page = self.page_of(section);
+        let moved = self
+            .settings
+            .as_ref()
+            .is_some_and(|w| Some(w.section) != page || !w.search.trim().is_empty());
         self.go_to_section(section);
         if let Some(window) = &mut self.settings {
             window.focus = Some(key);
-            window.scroll = Some(ScrollTarget::Focus);
+            window.scroll = Some(if moved {
+                ScrollTarget::Jump
+            } else {
+                ScrollTarget::Focus
+            });
+            // I z textového pole (hledání, chybná hodnota), které si fokus drží samo.
+            window.ring.next = Some(field_id(key));
         }
     }
 
@@ -828,7 +1673,14 @@ impl Samar {
             .settings
             .as_ref()
             .and_then(|window| window.drafts.get(setting.key))
-            .map(|draft| draft.trim() == self.option_state(setting, scope).value.as_text().trim());
+            .map(|draft| {
+                // Tajná volba má pole prázdné, ať je uložená, nebo ne.
+                if crate::secrets::is_secret(setting.key) {
+                    return draft.trim().is_empty();
+                }
+                let value = self.option_state(setting, &scope).value;
+                draft.trim() == samar_settings::input_text(setting, &value).trim()
+            });
         match shown {
             None => true,
             Some(true) => {
@@ -859,9 +1711,7 @@ impl Samar {
     /// Zahodí rozepsanou hodnotu pole i s chybou.
     fn discard(&mut self, key: &'static str) {
         if let Some(window) = &mut self.settings {
-            window.drafts.remove(key);
-            window.key_drafts.remove(key);
-            window.errors.remove(key);
+            window.settled(key);
         }
     }
 
@@ -874,10 +1724,13 @@ impl Samar {
         let Some(draft) = window.drafts.get(key) else {
             return true;
         };
-        if draft.trim().is_empty() && setting.kind == Kind::Text {
+        if draft.trim().is_empty() && crate::secrets::is_secret(key) {
+            // Prázdné pole tajnou volbu nemění, maže se jen výslovně.
+            window.settled(key);
+        } else if draft.trim().is_empty() && setting.kind == Kind::Text {
             self.write_setting(key, None);
         } else {
-            match setting.parse_input(draft) {
+            match samar_settings::parse_input(setting, draft) {
                 Ok(value) => self.write_setting(key, Some(&value)),
                 Err(error) => {
                     window.errors.insert(key, error);
@@ -924,8 +1777,25 @@ impl Samar {
         warnings
     }
 
+    /// Ukáže varování k nastavení; hlášky vzniklé při jeho načítání zůstanou za nimi.
+    pub(super) fn report_config_warnings(&mut self) {
+        let warnings = self.config_warnings();
+        if warnings.is_empty() {
+            return;
+        }
+        let other = self.notice.take();
+        let all = warnings.iter().map(String::as_str).chain(other.as_deref());
+        self.notice = Some(join_messages(all));
+    }
+
     /// Přenačte nastavení z disku a promítne ho do celé aplikace (okno Nastavení, ruční úprava).
     pub(super) fn reload_config(&mut self) {
+        self.reload_running_config();
+        // Globální vrstva platí i pro jiný vault zvolený v Nastavení.
+        self.refresh_settings_layers();
+    }
+
+    fn reload_running_config(&mut self) {
         self.forget_jira_token();
         let Some(workspace) = &mut self.workspace else {
             // Bez vaultu platí jen globální volby; vzhled v pohybu se převezme i tak.
@@ -940,7 +1810,6 @@ impl Samar {
             }
             self.index_options = options;
         }
-        let warnings = self.config_warnings();
         self.notice = None;
         self.load_modules();
         self.apply_vault_editor_mode();
@@ -957,24 +1826,45 @@ impl Samar {
                 .pomodoro
                 .set_settings(workspace.pomodoro_settings());
         }
-        if !warnings.is_empty() {
-            self.notice = Some(warnings.join(" "));
+        self.report_config_warnings();
+        // Varování, které uživatel v otevřeném Nastavení zavřel, se vrátí, až když se změní.
+        if let Some(window) = &mut self.settings {
+            let notice = self.notice.as_ref();
+            if notice.is_some_and(|notice| window.dismissed.contains(notice)) {
+                self.notice = None;
+            } else {
+                window.dismissed.clear();
+            }
         }
     }
 
     /// Soubor, do kterého okno zapisuje.
-    fn settings_target(&self, scope: Scope) -> Result<std::path::PathBuf, String> {
-        let workspace = self
-            .workspace
-            .as_ref()
-            .ok_or("Nastavení jde měnit jen s otevřeným vaultem.")?;
-        let (global, vault) = workspace.config_files();
+    pub(super) fn settings_target(&self, scope: &Scope) -> Result<PathBuf, String> {
         match scope {
-            Scope::Vault => Ok(vault),
-            Scope::Global => global
-                .map(ToOwned::to_owned)
+            Scope::Vault => self
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.config_files().1)
+                .ok_or_else(|| "Není otevřený žádný vault.".to_owned()),
+            Scope::Global => self
+                .global_file()
                 .ok_or_else(|| "Globální config.toml není k dispozici.".to_owned()),
+            Scope::Other(path) => self
+                .settings
+                .as_ref()
+                .and_then(|window| window.other.as_ref())
+                .map(|other| other.vault.config_file())
+                .ok_or_else(|| format!("Vault {} nejde načíst.", path.display())),
         }
+    }
+
+    /// Smí vault zvolit přímé mazání? Jen když ho zapíná společné nastavení, jinak by se hodnota
+    /// ve vaultu nepoužila (`VaultConfig::load_layered`).
+    fn direct_deleting_allowed(&self, scope: &Scope) -> bool {
+        self.layers_for(scope)
+            .and_then(|layers| lookup(&layers.global, "files.delete-to"))
+            .and_then(toml::Value::as_str)
+            .is_some_and(|value| value.trim() == "direct")
     }
 
     /// Zapíše volbu `path` (cesta v TOML); chyba se ukáže u položky `key`.
@@ -992,43 +1882,21 @@ impl Samar {
             return;
         }
         // Heslo jde do systémové klíčenky; v config.toml pak nezůstane (ADR 0047).
-        let mut value = value;
-        let mut keyring_note = None;
         if crate::secrets::is_secret(key) {
-            let label = self
-                .schema()
-                .iter()
-                .find(|s| s.key == key)
-                .map_or(key, |s| s.label);
-            match value {
-                Some(Value::Text(secret)) if !secret.is_empty() => {
-                    match crate::secrets::store(key, label, secret) {
-                        Ok(()) => {
-                            value = None;
-                            keyring_note = Some("Uloženo do systémové klíčenky.".to_owned());
-                        }
-                        Err(error) => {
-                            keyring_note =
-                                Some(format!("{error} Heslo je v globálním config.toml."));
-                        }
-                    }
-                }
-                _ => {
-                    let _ = crate::secrets::clear(key);
-                }
-            }
+            self.save_secret_option(key, value);
+            return;
         }
         // Přímé mazání zapíná jen společné nastavení; ve vaultu by se hodnota nepoužila
         // (`VaultConfig::load_layered`), tak ji tam nezapisuj a řekni, kde se zapíná.
         if key == "files.delete-to"
-            && window.scope == Scope::Vault
+            && window.scope != Scope::Global
             && matches!(value, Some(Value::Text(text)) if text == "direct")
-            && !self.deletes_directly()
+            && !self.direct_deleting_allowed(&window.scope)
         {
             if let Some(window) = &mut self.settings {
                 window.errors.insert(
                     key,
-                    "Přímé mazání jde zapnout jen v rozsahu „Všechny vaulty“.".to_owned(),
+                    "Přímé mazání jde zapnout jen s volbou „Platí pro: Všechny vaulty“.".to_owned(),
                 );
             }
             return;
@@ -1038,21 +1906,21 @@ impl Samar {
         let scope = if super::modules::global_only(key) {
             Scope::Global
         } else {
-            window.scope
+            window.scope.clone()
         };
         let result = self
-            .settings_target(scope)
+            .settings_target(&scope)
             .and_then(|file| write_value(&file, path, value));
         match result {
             Ok(()) => {
                 if let Some(window) = &mut self.settings {
-                    window.errors.remove(key);
-                    window.drafts.remove(key);
-                    window.key_drafts.remove(key);
+                    window.settled(key);
                 }
-                self.reload_config();
-                if keyring_note.is_some() {
-                    self.notice = keyring_note;
+                // Zápis do jiného vaultu běžící aplikaci nemění.
+                if matches!(scope, Scope::Other(_)) {
+                    self.refresh_settings_layers();
+                } else {
+                    self.reload_config();
                 }
             }
             Err(error) => {
@@ -1063,7 +1931,8 @@ impl Samar {
         }
     }
 
-    /// Volba `theme.*` jde do `theme.toml` vaultu, ne do `config.toml`; téma se hned přenačte.
+    /// Volba `theme.*` jde do `theme.toml` vaultu, ne do `config.toml`; motiv otevřeného vaultu
+    /// se hned přenačte.
     fn write_theme_setting(&mut self, key: &'static str, theme_key: &str, value: Option<&Value>) {
         let checked = match value {
             Some(Value::Text(color)) if theme_key.starts_with("colors.") => color
@@ -1073,16 +1942,26 @@ impl Samar {
                 .map_err(|_| format!("„{color}“ není barva ve tvaru #rrggbb.")),
             _ => Ok(()),
         };
+        let scope = self.settings_scope();
         let result = checked.and_then(|()| {
-            self.theme_file()
-                .ok_or_else(|| "Téma jde měnit jen s otevřeným vaultem.".to_owned())
-                .and_then(|file| write_value(&file, theme_key, value).map(|()| file))
+            self.theme_file(&scope)
+                .filter(|_| scope != Scope::Global)
+                .ok_or_else(|| THEME_PER_VAULT.to_owned())
+                .and_then(|file| match write_value(&file, theme_key, value) {
+                    Ok(()) => Ok(file),
+                    // Rozbitý soubor: táž věta, jakou hlásí načtení motivu.
+                    Err(error) => Err(samar_theme::Theme::load_or_default(&file)
+                        .err()
+                        .map_or(error, |e| e.to_string())),
+                })
         });
         match result {
             Ok(file) => {
                 if let Some(window) = &mut self.settings {
-                    window.errors.remove(key);
-                    window.drafts.remove(key);
+                    window.settled(key);
+                }
+                if matches!(scope, Scope::Other(_)) {
+                    return;
                 }
                 let theme = samar_theme::Theme::load_or_default(&file).map_err(|e| e.to_string());
                 self.apply_theme(theme);
@@ -1095,15 +1974,25 @@ impl Samar {
         }
     }
 
-    /// Soubor tématu, které aplikace používá (`theme.toml` vaultu, nebo z proměnné prostředí).
-    fn theme_file(&self) -> Option<std::path::PathBuf> {
-        self.theme_path.clone().filter(|_| self.workspace.is_some())
+    /// Soubor tématu: jiného zvoleného vaultu, jinak ten, který aplikace používá (`theme.toml`
+    /// otevřeného vaultu, nebo z proměnné prostředí).
+    fn theme_file(&self, scope: &Scope) -> Option<PathBuf> {
+        match scope {
+            Scope::Other(_) => self
+                .settings
+                .as_ref()
+                .and_then(|window| window.other.as_ref())
+                .map(|other| other.vault.theme_file()),
+            Scope::Vault | Scope::Global => {
+                self.theme_path.clone().filter(|_| self.workspace.is_some())
+            }
+        }
     }
 
     /// Hodnota volby `theme.*` z `theme.toml` (bez souboru nebo klíče výchozí).
-    fn theme_value(&self, setting: &Setting, theme_key: &str) -> (Value, Source) {
+    fn theme_value(&self, setting: &Setting, theme_key: &str, scope: &Scope) -> (Value, Source) {
         let table: Option<toml::Table> = self
-            .theme_file()
+            .theme_file(scope)
             .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| toml::from_str(&text).ok());
         let found = table
@@ -1134,6 +2023,14 @@ impl Samar {
             },
             other => other,
         };
+        if let SettingsMessage::Set(key, _)
+        | SettingsMessage::Reset(key)
+        | SettingsMessage::Step(key, _)
+        | SettingsMessage::Draft(key, _) = &message
+            && theme_locked(key, &self.settings_scope())
+        {
+            return;
+        }
         // Rozepsané pole se uloží, jakmile ho uživatel opustí jinou akcí.
         let except = match &message {
             SettingsMessage::Preview(_)
@@ -1146,6 +2043,7 @@ impl Samar {
             | SettingsMessage::KeyDraft(key, _)
             | SettingsMessage::Set(key, _)
             | SettingsMessage::Reset(key)
+            | SettingsMessage::SecretCheck(key)
             | SettingsMessage::KeyReset(key)
             | SettingsMessage::KeyRecord(key) => Some(Some(*key)),
             _ => Some(None),
@@ -1163,9 +2061,10 @@ impl Samar {
                     | SettingsMessage::Scope(_)
                     | SettingsMessage::SearchSubmit
                     | SettingsMessage::ShowNav
+                    | SettingsMessage::Vaults(VaultsMessage::Show(..))
             );
             if leaving {
-                self.reveal(invalid);
+                self.refuse_leaving(invalid);
                 return;
             }
         }
@@ -1180,7 +2079,19 @@ impl Samar {
             SettingsMessage::Close | SettingsMessage::Escape => {
                 self.close_settings();
             }
-            SettingsMessage::Section(section) => self.go_to_section(section),
+            // Vyřizuje `settings_update`.
+            SettingsMessage::DiscardUnsaved
+            | SettingsMessage::RingPressed(..)
+            | SettingsMessage::RingMoved(_)
+            | SettingsMessage::RingShown => {}
+            SettingsMessage::Section(section) => {
+                // Klíčenka mohla mezitím začít odpovídat.
+                window
+                    .secrets
+                    .retain(|_, state| !matches!(state, SecretState::Unknown(_)));
+                self.go_to_section(section);
+                self.follow_section(section);
+            }
             SettingsMessage::Search(query) => {
                 window.search = query;
                 window.focus = None;
@@ -1200,14 +2111,30 @@ impl Samar {
                 };
                 match group.items.first() {
                     Some((rank, hit)) if group.page_rank.is_none_or(|page| *rank <= page) => {
-                        match hit {
-                            Hit::Module(id) => self.go_to_section(id),
-                            Hit::Setting(setting) => self.reveal(setting.key),
-                            Hit::Block(block) => self.reveal(block.key),
-                            Hit::Key(action) => self.reveal(action),
-                        }
+                        let id = match hit {
+                            Hit::Module(id) => {
+                                self.go_to_section(id);
+                                self.module_stop(id)
+                            }
+                            Hit::Setting(setting) => {
+                                self.reveal(setting.key);
+                                field_id(setting.key)
+                            }
+                            Hit::Block(block) => {
+                                self.reveal(block.key);
+                                field_id(block.key)
+                            }
+                            Hit::Key(action) => {
+                                self.reveal(action);
+                                field_id(action)
+                            }
+                        };
+                        self.enter_page(Some(id));
                     }
-                    _ => self.go_to_section(group.page),
+                    _ => {
+                        self.go_to_section(group.page);
+                        self.enter_page(None);
+                    }
                 }
             }
             SettingsMessage::Goto(key) => self.reveal(key),
@@ -1227,9 +2154,14 @@ impl Samar {
                     .min(order.len().saturating_sub(1));
                 if let Some(section) = order.get(next).copied().filter(|id| *id != current) {
                     self.go_to_section(section);
+                    self.follow_section(section);
                 }
             }
-            SettingsMessage::ShowNav => window.nav_open = true,
+            SettingsMessage::ShowNav => {
+                window.nav_open = true;
+                window.ring.follow(stop_id("nav", window.section));
+            }
+            SettingsMessage::Vaults(message) => self.vaults_message(message),
             SettingsMessage::Preview(action) => {
                 // Náhled se jen přizpůsobí místu a posouvá; text se v něm neupravuje.
                 if matches!(
@@ -1252,7 +2184,7 @@ impl Samar {
                     return;
                 };
                 // Krok vychází z hodnoty, kterou stránka ukazuje (zvolená vrstva).
-                let current = match self.option_state(setting, self.settings_scope()).value {
+                let current = match self.option_state(setting, &self.settings_scope()).value {
                     Value::Int(value) => value,
                     _ => min,
                 };
@@ -1262,18 +2194,28 @@ impl Samar {
                 }
             }
             SettingsMessage::Scope(scope) => {
-                window.scope = scope;
-                let page = window.section;
-                if self.page_blocks(page).next().is_some() {
-                    self.load_blocks();
+                // Výběr ze seznamu ho zavřel, vlastní zprávu o tom seznam neposílá.
+                window.menu_open = false;
+                // Rozepsaný seznam patří dosavadnímu rozsahu, do nového se zapsat nesmí.
+                if window.scope != scope && self.ask_unsaved(After::Scope(scope.clone())) {
+                    return;
                 }
+                let Some(window) = &mut self.settings else {
+                    return;
+                };
+                window.scope = scope;
+                window.errors.clear();
+                self.refresh_settings_layers();
+                self.reload_blocks();
             }
             SettingsMessage::BlockEdit(key, action) => {
                 if let Some(content) = self.settings_blocks.get_mut(key) {
                     content.perform(action);
                 }
             }
-            SettingsMessage::BlockSave(key) => self.save_block(key),
+            SettingsMessage::BlockSave(key) => {
+                self.save_block(key);
+            }
             SettingsMessage::Draft(key, value) => {
                 window.errors.remove(key);
                 window.typed = Some(Typed {
@@ -1293,14 +2235,26 @@ impl Samar {
                 }
                 self.flush_shortcut(key);
             }
-            SettingsMessage::Discard(key) => self.discard(key),
+            SettingsMessage::Discard(key) => {
+                window.ring.follow(field_id(key));
+                self.discard(key);
+            }
             SettingsMessage::Set(key, value) => {
                 // Výběr ze seznamu ho zavřel, vlastní zprávu o tom seznam neposílá.
                 window.menu_open = false;
                 self.write_setting(key, Some(&value));
             }
+            SettingsMessage::SecretCheck(key) => self.recheck_secret_options(key),
+            SettingsMessage::Reset(key) if crate::secrets::is_secret(key) => {
+                if self.option_saving(key).is_none() {
+                    self.ask_over_settings(Prompt::ConfirmDeleteOption { key });
+                }
+            }
             // Zápis se odebere ze zvolené vrstvy; pak platí společná hodnota, nebo výchozí.
-            SettingsMessage::Reset(key) => self.write_setting(key, None),
+            SettingsMessage::Reset(key) => {
+                window.ring.follow(field_id(key));
+                self.write_setting(key, None);
+            }
             SettingsMessage::KeyDraft(action, value) => {
                 window.errors.remove(action);
                 window.typed = Some(Typed {
@@ -1317,17 +2271,58 @@ impl Samar {
             }
             SettingsMessage::KeyReset(action) => {
                 window.key_drafts.remove(action);
+                window.ring.follow(stop_id("record", action));
                 self.write_setting_at(action, &format!("keys.{action}"), None);
             }
             SettingsMessage::Module(id, enable) => {
-                self.toggle_module(&ModuleToggle { id, enable });
+                if matches!(window.scope, Scope::Other(_)) {
+                    self.toggle_other_module(id, enable, false);
+                } else {
+                    self.toggle_module(&ModuleToggle { id, enable });
+                }
             }
+        }
+    }
+
+    /// Zapne nebo vypne modul jiného vaultu, který okno ukazuje: jen v jeho `config.toml`, běžící
+    /// aplikace se nezmění. Vypnutí modulu, na kterém závisí jiné, se nejdřív potvrdí.
+    fn toggle_other_module(&mut self, id: &'static str, enable: bool, force: bool) {
+        let Some(window) = &mut self.settings else {
+            return;
+        };
+        let (Scope::Other(path), Some(other)) = (&window.scope, &mut window.other) else {
+            return;
+        };
+        match other.modules.set_enabled(id, enable, force) {
+            Toggle::Done(changed) => {
+                window.errors.remove(id);
+                for module in changed {
+                    let on = other.modules.is_enabled(module);
+                    if let Err(error) = samar_core::write_module(&other.vault, module, on) {
+                        window.errors.insert(id, error);
+                    }
+                }
+                self.refresh_settings_layers();
+            }
+            Toggle::NeedsConfirmation(dependents) => {
+                let path = path.clone();
+                self.ask_module_off(id, dependents, Some(path));
+            }
+            Toggle::Unknown => {}
+        }
+    }
+
+    /// Potvrzené vypnutí modulu `id` ve vaultu `vault`, dokud ho okno ukazuje.
+    pub(super) fn confirm_other_module_off(&mut self, id: &'static str, vault: &Path) {
+        if matches!(self.settings_scope(), Scope::Other(path) if path == vault) {
+            self.toggle_other_module(id, false, true);
         }
     }
 
     /// Co má Esc udělat: `None` = hotovo (zavřel se rozbalovací seznam).
     fn escape_step(&mut self) -> Option<SettingsMessage> {
         let compact = self.mobile.compact();
+        let form = self.vault_form_shown();
         let window = self.settings.as_mut()?;
         if std::mem::take(&mut window.menu_open) {
             window.menu_epoch = window.menu_epoch.wrapping_add(1);
@@ -1335,6 +2330,11 @@ impl Samar {
         }
         Some(if !window.search.is_empty() {
             SettingsMessage::SearchClear
+        } else if form {
+            if self.ask_unsaved(After::CloseForm) {
+                return None;
+            }
+            SettingsMessage::Vaults(VaultsMessage::Cancel)
         } else if compact && !window.nav_open {
             SettingsMessage::ShowNav
         } else {
@@ -1377,11 +2377,11 @@ impl Samar {
 
     /// Nastavení, které platí ve zvoleném rozsahu: vault přes společné, nebo jen společné.
     fn shown_table(&self) -> toml::Table {
-        self.workspace
-            .as_ref()
-            .map(|ws| match self.settings_scope() {
-                Scope::Vault => ws.layers().merged(),
-                Scope::Global => ws.layers().global.clone(),
+        let scope = self.settings_scope();
+        self.layers_for(&scope)
+            .map(|layers| match scope {
+                Scope::Vault | Scope::Other(_) => layers.merged(),
+                Scope::Global => layers.global.clone(),
             })
             .unwrap_or_default()
     }
@@ -1396,7 +2396,7 @@ impl Samar {
         let merged = self.shown_table();
         let mut shortcuts = BTreeMap::new();
         for (action, default) in keys::DEFAULTS {
-            if !self.action_enabled(action) {
+            if !self.shown_modules().action_enabled(action) {
                 continue;
             }
             let text = lookup(&merged, &format!("keys.{action}"))
@@ -1439,28 +2439,63 @@ impl Samar {
             .unwrap_or_else(|| action.to_owned())
     }
 
-    /// Načte text seznamových voleb ze souboru zvoleného cíle (vault, nebo globální).
+    /// Má pole seznamové volby `key` jiný text než soubor?
+    fn block_changed(&self, key: &str) -> bool {
+        let base = self
+            .settings
+            .as_ref()
+            .and_then(|window| window.block_base.get(key));
+        match (base, self.settings_blocks.get(key)) {
+            (Some(base), Some(content)) => content.text() != *base,
+            _ => false,
+        }
+    }
+
+    /// Zapomene rozepsaný text seznamové volby; [`Self::load_blocks`] pak načte uložený.
+    fn forget_block(&mut self, key: &str) {
+        if let Some(window) = &mut self.settings {
+            window.block_base.remove(key);
+            window.errors.remove(key);
+        }
+    }
+
+    /// Načte znovu všechny seznamové volby, i rozepsané (jiný rozsah, nové okno).
+    fn reload_blocks(&mut self) {
+        if let Some(window) = &mut self.settings {
+            window.block_base.clear();
+        }
+        self.load_blocks();
+    }
+
+    /// Načte text seznamových voleb ze souboru zvoleného cíle (vault, nebo globální). Rozepsané
+    /// nechá.
     fn load_blocks(&mut self) {
-        let Some(scope) = self.settings.as_ref().map(|window| window.scope) else {
+        let Some(scope) = self.settings.as_ref().map(|window| window.scope.clone()) else {
             return;
         };
-        let file = self.settings_target(scope);
-        self.settings_blocks.clear();
+        let file = self.settings_target(&scope);
         for Block { key, .. } in BLOCKS {
+            if self.block_changed(key) {
+                continue;
+            }
             let text = file
                 .as_ref()
                 .map_err(Clone::clone)
                 .and_then(|file| samar_core::settings::read_block(file, key))
                 .unwrap_or_else(|error| format!("# {error}\n"));
-            self.settings_blocks
-                .insert(key, iced::widget::text_editor::Content::with_text(&text));
+            let content = iced::widget::text_editor::Content::with_text(&text);
+            if let Some(window) = &mut self.settings {
+                window.block_base.insert(key, content.text());
+            }
+            self.settings_blocks.insert(key, content);
         }
     }
 
-    /// Zapíše seznamovou volbu `key`; nesmyslné položky ohlásí přenačtení konfigurace.
-    fn save_block(&mut self, key: &'static str) {
-        let Some(scope) = self.settings.as_ref().map(|window| window.scope) else {
-            return;
+    /// Zapíše seznamovou volbu `key`; nesmyslné položky ohlásí přenačtení konfigurace. `false` =
+    /// zapsat nejde.
+    fn save_block(&mut self, key: &'static str) -> bool {
+        let Some(scope) = self.settings.as_ref().map(|window| window.scope.clone()) else {
+            return false;
         };
         let text = self
             .settings_blocks
@@ -1468,20 +2503,24 @@ impl Samar {
             .map(iced::widget::text_editor::Content::text)
             .unwrap_or_default();
         let result = self
-            .settings_target(scope)
+            .settings_target(&scope)
             .and_then(|file| samar_core::settings::write_block(&file, key, &text));
         match result {
             Ok(()) => {
-                if let Some(window) = &mut self.settings {
-                    window.errors.remove(key);
+                self.forget_block(key);
+                if matches!(scope, Scope::Other(_)) {
+                    self.refresh_settings_layers();
+                } else {
+                    self.reload_config();
                 }
-                self.reload_config();
                 self.load_blocks();
+                true
             }
             Err(error) => {
                 if let Some(window) = &mut self.settings {
                     window.errors.insert(key, error);
                 }
+                false
             }
         }
     }
@@ -1502,33 +2541,54 @@ impl Samar {
         .spacing(6);
         if let Some(workspace) = &self.workspace {
             let (global, vault) = workspace.config_files();
-            body = body.push(self.label(
-                format!("Nastavení vaultu: {}", vault.display()),
-                colors.muted,
-            ));
+            body = body.push(self.about_path("Nastavení vaultu", &vault));
             if let Some(global) = global {
-                body = body.push(self.label(
-                    format!("Globální nastavení: {}", global.display()),
-                    colors.muted,
-                ));
+                body = body.push(self.about_path("Globální nastavení", global));
             }
         }
         if let Some(theme) = &self.theme_path {
-            body = body.push(self.label(format!("Téma: {}", theme.display()), colors.muted));
+            body = body.push(self.about_path("Motiv", theme));
         }
-        body = body.push(self.with_tip(
-            self.link_small(
-                "Přehled klávesových zkratek",
-                false,
-                Message::Settings(SettingsMessage::Section("keys")),
-            ),
-            keys::tip(&self.keymap, "Otevřít oddíl Zkratky", "help-shortcuts"),
-        ));
-        body = body.push(self.with_tip(
-            self.link_small("Uživatelská příručka (README)", false, Message::OpenHelp),
+        body = body.push(self.stop_link(
+            stop_id("help", ABOUT),
+            "Uživatelská příručka (README)",
+            false,
+            Message::OpenHelp,
             keys::tip(&self.keymap, "Otevřít uživatelskou příručku", "user-guide"),
         ));
         body.into()
+    }
+
+    /// Řádek s cestou: ukazuje ji zkrácenou, celá je v bublině a zkopíruje se odkazem.
+    fn about_path<'a>(&'a self, name: &'static str, path: &Path) -> Element<'a, Message> {
+        let full = path.display().to_string();
+        let shown = self.label(
+            format!("{name}: {}", crate::view::tilde(path)),
+            self.theme.colors.muted,
+        );
+        let copied = self
+            .settings
+            .as_ref()
+            .and_then(|window| window.copied.as_ref())
+            .is_some_and(|(path, _)| *path == full);
+        row![
+            self.with_bubble(shown, full.clone(), None),
+            self.stop_link(
+                stop_id("copy", name),
+                if copied {
+                    "Zkopírováno"
+                } else {
+                    "Kopírovat cestu"
+                },
+                true,
+                Message::CopyPath(full),
+                "Zkopírovat celou cestu do schránky".to_owned(),
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .wrap()
+        .into()
     }
 
     /// Akce dostupné v editoru zkratek po pojmenovaných skupinách: nejdřív akce jádra
@@ -1539,7 +2599,7 @@ impl Samar {
             keys::DEFAULTS
                 .iter()
                 .map(|(action, _)| *action)
-                .filter(|action| self.action_enabled(action))
+                .filter(|action| self.shown_modules().action_enabled(action))
         };
         let owner = |action: &str| {
             self.modules
@@ -1597,9 +2657,8 @@ impl Samar {
     pub(super) fn shortcut_state(&self) -> ShortcutState {
         let (shortcuts, clashes) = self.effective_shortcuts();
         let layers = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.layers().clone())
+            .layers_for(&self.settings_scope())
+            .cloned()
             .unwrap_or_default();
         ShortcutState {
             shortcuts,
@@ -1636,20 +2695,26 @@ impl Samar {
         let recording = window.recording == Some(action);
         // Odkazy za polem mají pevnou šířku, aby pole byla ve všech řádcích pod sebou, ať
         // „Výchozí“ v řádku je, nebo není.
-        let record = container(self.with_tip(
+        let record = self.with_tip(
             self.link_small(
                 if recording { "Stiskni…" } else { "Nahrát" },
                 recording,
                 msg(SettingsMessage::KeyRecord(action)),
             ),
             "Nahrát zkratku stiskem: Esc zruší, Backspace akci odpojí".to_owned(),
+        );
+        // Při nahrávání patří každý stisk zkratce, ne odkazu.
+        let record = container(self.stop_text(
+            stop_id("record", action),
+            record,
+            (!recording).then(|| msg(SettingsMessage::KeyRecord(action))),
         ))
         .width(Length::Fixed(KEY_LINK_WIDTH));
         let path = format!("keys.{action}");
         let in_vault = lookup(&state.vault, &path).and_then(toml::Value::as_str);
         let in_global = lookup(&state.global, &path).and_then(toml::Value::as_str);
         let (own, shared) = match window.scope {
-            Scope::Vault => (in_vault, in_global),
+            Scope::Vault | Scope::Other(_) => (in_vault, in_global),
             Scope::Global => (in_global, None),
         };
         let reset: Element<'_, Message> = if own.is_some() {
@@ -1664,8 +2729,11 @@ impl Samar {
                 ),
             };
             let back = if back.is_empty() { "bez zkratky" } else { back };
-            self.with_tip(
-                self.link_small(label, false, msg(SettingsMessage::KeyReset(action))),
+            self.stop_link(
+                stop_id("key-reset", action),
+                label,
+                false,
+                msg(SettingsMessage::KeyReset(action)),
                 format!("Odebrat vlastní zkratku; pak platí {back}"),
             )
         } else if shared.is_some() {
@@ -1689,14 +2757,14 @@ impl Samar {
             container(reset).width(Length::Fixed(KEY_LINK_WIDTH)),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center);
+        .align_y(Alignment::Center);
         let mut item = column![line].spacing(4);
         if window.scope == Scope::Global
             && let Some(own) = in_vault
         {
             let own = if own.is_empty() { "bez zkratky" } else { own };
             item = item.push(self.label(
-                format!("Tento vault má vlastní hodnotu: {own}"),
+                format!("Otevřený vault má vlastní hodnotu: {own}"),
                 colors.accent,
             ));
         }
@@ -1736,18 +2804,26 @@ pub(super) fn focus_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-focus")
 }
 
-/// Odroluje obsah Nastavení tak, aby byl zvýrazněný řádek nahoře. Polohu řádku přečte ze
-/// skutečného rozložení, protože řádky mají různou výšku.
+/// Odroluje obsah Nastavení tak, aby byl zvýrazněný řádek celý vidět: o co nejméně, a když už
+/// vidět je, vůbec. Polohu řádku přečte ze skutečného rozložení, protože řádky mají různou výšku.
 #[derive(Debug, Default)]
 pub(super) struct ScrollToFocus {
-    /// Horní okraj obsahu posuvné plochy.
-    content: Option<f32>,
-    /// Horní okraj zvýrazněného řádku.
-    row: Option<f32>,
+    /// Stránka se právě otevřela: posun té předchozí neplatí.
+    fresh: bool,
+    /// Posuvná plocha, výška jejího obsahu a dosavadní posun.
+    view: Option<(iced::Rectangle, f32, f32)>,
+    /// Zvýrazněný řádek.
+    row: Option<iced::Rectangle>,
 }
 
-/// Místo nad zvýrazněným řádkem po odrolování.
-const FOCUS_MARGIN: f32 = 24.0;
+impl ScrollToFocus {
+    fn jump() -> Self {
+        Self {
+            fresh: true,
+            ..Self::default()
+        }
+    }
+}
 
 impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToFocus {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<T>)) {
@@ -1756,36 +2832,46 @@ impl<T: 'static> iced::advanced::widget::Operation<T> for ScrollToFocus {
 
     fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
         if id == Some(&focus_id()) {
-            self.row = Some(bounds.y);
+            self.row = Some(bounds);
         }
     }
 
     fn scrollable(
         &mut self,
         id: Option<&iced::widget::Id>,
-        _bounds: iced::Rectangle,
+        bounds: iced::Rectangle,
         content_bounds: iced::Rectangle,
-        _translation: iced::Vector,
+        translation: iced::Vector,
         _state: &mut dyn iced::advanced::widget::operation::Scrollable,
     ) {
         if id == Some(&settings_body_id()) {
-            self.content = Some(content_bounds.y);
+            self.view = Some((bounds, content_bounds.height, translation.y));
         }
     }
 
     fn finish(&self) -> iced::advanced::widget::operation::Outcome<T> {
         use iced::advanced::widget::operation::{Outcome, scrollable};
-        match (self.content, self.row) {
-            (Some(content), Some(row)) => Outcome::Chain(Box::new(scrollable::scroll_to(
-                settings_body_id(),
-                scrollable::AbsoluteOffset {
-                    x: None,
-                    y: Some((row - content - FOCUS_MARGIN).max(0.0)),
-                },
-            ))),
-            _ => Outcome::None,
+        let (Some((view, content, offset)), Some(row)) = (self.view, self.row) else {
+            return Outcome::None;
+        };
+        let start = if self.fresh { 0.0 } else { offset };
+        let target = nearest_offset(view, content, start, row).unwrap_or(start);
+        if (target - offset).abs() <= 0.5 {
+            return Outcome::None;
         }
+        Outcome::Chain(Box::new(scrollable::scroll_to(
+            settings_body_id(),
+            scrollable::AbsoluteOffset {
+                x: None,
+                y: Some(target),
+            },
+        )))
     }
+}
+
+/// Id obsahu Nastavení: podle něj se pozná, která pole do dialogu patří.
+pub(super) fn dialog_id() -> iced::widget::Id {
+    iced::widget::Id::new("settings-dialog")
 }
 
 pub(crate) fn search_id() -> iced::widget::Id {
@@ -1795,6 +2881,11 @@ pub(crate) fn search_id() -> iced::widget::Id {
 /// Id posuvné plochy s volbami oddílu (posun k volbě z výsledku hledání).
 pub(crate) fn settings_body_id() -> iced::widget::Id {
     iced::widget::Id::new("settings-body")
+}
+
+/// Id posuvného seznamu oddílů v navigaci (fokus ho odroluje k položce).
+pub(super) fn settings_nav_id() -> iced::widget::Id {
+    iced::widget::Id::new("settings-nav")
 }
 
 /// Barvy náhledu tématu v nabídce: pozadí, plocha, text, nadpis a zvýraznění.
@@ -1814,31 +2905,47 @@ fn swatch_colors(name: &str) -> Vec<samar_theme::Rgba> {
 }
 
 impl Samar {
-    /// Výběr tématu: dlaždice s náhledem barev, ne řada přepínacích tlačítek (issue #300).
+    /// Výběr motivu: dlaždice s náhledem barev, ne řada přepínacích tlačítek (issue #300).
+    /// `locked` = jen ukázat, který platí.
     pub(super) fn theme_picker<'a>(
         &'a self,
         choices: &'static [(&'static str, &'static str)],
         value: &Value,
+        locked: bool,
     ) -> Element<'a, Message> {
         let size = self.theme.font.size;
         let mut tiles = row![].spacing(8);
         for (name, label) in choices {
-            let active = *value == Value::Text((*name).to_owned());
+            // Zamčený výběr žádný motiv neoznačí: společný vzhled není.
+            let active = !locked && *value == Value::Text((*name).to_owned());
             let mut strip = row![].spacing(0);
-            for color in swatch_colors(name) {
+            let colors = swatch_colors(name);
+            let last = colors.len().saturating_sub(1);
+            for (index, color) in colors.into_iter().enumerate() {
+                // Krajní barvy jsou zaoblené, aby nepřekryly rohy obrysu.
+                let inner = style::RADIUS_ROW - 1.0;
+                let (left, right) = (
+                    if index == 0 { inner } else { 0.0 },
+                    if index == last { inner } else { 0.0 },
+                );
                 strip = strip.push(
                     container(Space::new())
                         .width(Length::Fixed(16.0))
                         .height(Length::Fixed(22.0))
                         .style(move |_| container::Style {
                             background: Some(style::color(color).into()),
+                            border: iced::Border {
+                                radius: iced::border::left(left).right(right),
+                                ..iced::Border::default()
+                            },
                             ..container::Style::default()
                         }),
                 );
             }
-            let border = style::color(self.theme.colors.border);
+            let border = style::color(style::swatch_outline(&self.theme.colors));
+            // Obrys má kolem barev vlastní místo, jinak by ho zakryly.
             let swatch = container(strip)
-                .clip(true)
+                .padding(1)
                 .style(move |_| container::Style {
                     border: iced::Border {
                         color: border,
@@ -1863,10 +2970,12 @@ impl Samar {
                 .spacing(6),
             )
             .padding(6)
-            .on_press(Message::Settings(SettingsMessage::Set(
-                "theme.preset",
-                Value::Text((*name).to_owned()),
-            )))
+            .on_press_maybe((!locked).then(|| {
+                Message::Settings(SettingsMessage::Set(
+                    "theme.preset",
+                    Value::Text((*name).to_owned()),
+                ))
+            }))
             .style(move |_, status| {
                 let c = &theme.colors;
                 let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -1885,20 +2994,39 @@ impl Samar {
                     ..button::Style::default()
                 }
             });
-            let tip = if active {
-                format!("Téma {label} (používá se)")
+            let tip = if locked {
+                THEME_PER_VAULT.to_owned()
+            } else if active {
+                format!("Motiv {label} (používá se)")
             } else {
-                format!("Použít téma {label}")
+                format!("Použít motiv {label}")
             };
             tiles = tiles.push(self.with_tip(tile, tip));
         }
-        tiles.wrap().vertical_spacing(8).into()
+        let tiles = tiles.wrap().vertical_spacing(8);
+        let current = choices
+            .iter()
+            .position(|(name, _)| *value == Value::Text((*name).to_owned()));
+        let (left, right) = neighbours(choices, current, |(name, _)| {
+            Message::Settings(SettingsMessage::Set(
+                "theme.preset",
+                Value::Text((*name).to_owned()),
+            ))
+        });
+        // Zamčený výběr (vzhled všech vaultů) klávesnice přeskočí.
+        if locked {
+            return tiles.into();
+        }
+        self.bare_stop(field_id("theme.preset"), tiles)
+            .on_sides(left, right)
+            .into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::keyring::tests::settle;
     use crate::app::tests::{app, vault_dir};
     use std::fs;
 
@@ -1912,6 +3040,7 @@ mod tests {
             .collect();
         let local: Vec<(&str, &str)> = SAMAR_SECTIONS
             .iter()
+            .filter(|(id, _, _)| *id != VAULTS)
             .map(|(id, name, _)| (*id, *name))
             .collect();
         assert_eq!(local, shared);
@@ -1920,12 +3049,12 @@ mod tests {
             assert!(samar_settings::section_name(section).is_some());
             assert_eq!(app.page_of(section), Some(page));
         }
-        assert_eq!(app.nav_order().len(), 13);
+        assert_eq!(app.nav_order().len(), 14);
         assert_eq!(app.page_of("neznámý"), None);
     }
 
     /// Vault s vlastním a společným `config.toml` a otevřeným Nastavením.
-    fn layered(global: &str, vault: &str) -> (tempfile::TempDir, std::path::PathBuf, Samar) {
+    fn layered(global: &str, vault: &str) -> (tempfile::TempDir, PathBuf, Samar) {
         let dir = vault_dir(&[("a.md", "x"), (".samar/config.toml", vault)]);
         let file = dir.path().join("global.toml");
         fs::write(&file, global).unwrap();
@@ -1940,7 +3069,182 @@ mod tests {
     fn state_of(app: &Samar, key: &str, scope: Scope) -> OptionState {
         let schema = app.schema();
         let setting = schema.iter().find(|s| s.key == key).unwrap();
-        app.option_state(setting, scope)
+        app.option_state(setting, &scope)
+    }
+
+    #[test]
+    fn every_core_setting_is_on_exactly_one_card() {
+        let app = app();
+        let blocks = BLOCKS
+            .iter()
+            .filter(|block| app.modules.manifest(block.section).is_none())
+            .map(|block| (block.key, block.section));
+        let options: Vec<(&str, &str)> = core_schema()
+            .iter()
+            .map(|setting| (setting.key, setting.section))
+            .chain(blocks)
+            .collect();
+        for (key, section) in &options {
+            let cards: Vec<&Card> = CARDS.iter().filter(|card| card.holds(key)).collect();
+            assert_eq!(cards.len(), 1, "volba {key} je na kartách {cards:?}");
+            assert_eq!(app.page_of(section), Some(cards[0].page), "{key}");
+        }
+        // Žádná položka karty není navíc.
+        for own in CARDS.iter().flat_map(|card| card.keys) {
+            assert!(options.iter().any(|(key, _)| covers(own, key)), "{own}");
+        }
+    }
+
+    #[test]
+    fn vaults_with_the_same_name_are_told_apart() {
+        let labels = |open: Option<&str>, others: &[&str]| -> Vec<String> {
+            let others: Vec<PathBuf> = others.iter().map(PathBuf::from).collect();
+            scope_items(open.map(Path::new), &others)
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        };
+        assert_eq!(labels(None, &[]), ["Všechny vaulty"]);
+        assert_eq!(
+            labels(Some("/a/Deník"), &["/b/Deník", "/b/Práce"]),
+            ["a/Deník (otevřený)", "b/Deník", "Práce", "Všechny vaulty"]
+        );
+        assert_eq!(
+            labels(Some("/x/a/Deník"), &["/y/a/Deník"]),
+            ["/x/a/Deník (otevřený)", "/y/a/Deník", "Všechny vaulty"]
+        );
+        // Dlouhý název se zkrátí uprostřed, začátek i konec zůstanou.
+        let long = labels(None, &["/a/Velmi dlouhý název složky s poznámkami 2026"]);
+        assert!(long[0].chars().count() <= SCOPE_NAME_MAX);
+        assert!(long[0].starts_with("Velmi") && long[0].contains('…'));
+        assert!(long[0].ends_with("2026"), "{}", long[0]);
+    }
+
+    /// Otevřený vault, vedle něj známý jiný (vrací se jeho cesta) a společný `config.toml`.
+    fn two_vaults() -> ([tempfile::TempDir; 3], PathBuf, Samar) {
+        let other = vault_dir(&[("a.md", "A")]);
+        let open = vault_dir(&[("b.md", "B")]);
+        let global = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.global_config = Some(global.path().join("config.toml"));
+        let _ = app.open_vault(other.path());
+        let _ = app.open_vault(open.path());
+        let _ = app.open_settings();
+        let path = app.recent.paths()[1].clone();
+        app.settings_message(SettingsMessage::Scope(Scope::Other(path.clone())));
+        ([other, open, global], path, app)
+    }
+
+    #[test]
+    fn another_vault_is_edited_without_changing_the_running_app() {
+        use super::super::modules::{TASKS, TOC};
+        let ([_other, open, global], path, mut app) = two_vaults();
+        let config = || fs::read_to_string(path.join(".samar/config.toml")).unwrap_or_default();
+        let window = app.settings.as_ref().unwrap();
+        assert_eq!(window.scopes.len(), 3);
+        let scope = Scope::Other(path.clone());
+        assert_eq!(window.scope, scope);
+        let size = app.theme.font.size;
+        let keymap = format!("{:?}", app.keymap);
+
+        app.settings_message(SettingsMessage::Set("editor.wrap", Value::Bool(false)));
+        assert!(config().contains("wrap = false"), "{}", config());
+        let state = state_of(&app, "editor.wrap", scope.clone());
+        assert_eq!((state.value, state.own), (Value::Bool(false), true));
+        app.settings_message(SettingsMessage::Step("theme.font.size", 3));
+        let theme = fs::read_to_string(path.join(".samar/theme.toml")).unwrap();
+        assert!(theme.contains("size = 16"), "{theme}");
+        app.settings_message(SettingsMessage::KeyDraft("find", "Ctrl+Alt+F1".into()));
+        app.settings_message(SettingsMessage::KeyCommit("find"));
+        assert!(config().contains("find = \"Ctrl+Alt+F1\""), "{}", config());
+        assert_eq!(app.effective_shortcuts().0["find"], "Ctrl+Alt+F1");
+        app.settings_message(SettingsMessage::Section("editor"));
+        *app.settings_blocks.get_mut("editor.rule").unwrap() =
+            iced::widget::text_editor::Content::with_text(
+                "[[editor.rule]]\nfolder = \"Deník\"\nmode = \"reading\"\n",
+            );
+        app.settings_message(SettingsMessage::BlockSave("editor.rule"));
+        assert!(config().contains("[[editor.rule]]"), "{}", config());
+
+        // Moduly: hned, nebo po potvrzení i se závislými.
+        app.settings_message(SettingsMessage::Module(TOC, false));
+        assert!(!app.shown_modules().is_enabled(TOC) && app.module_on(TOC));
+        app.settings_message(SettingsMessage::Module(TASKS, false));
+        assert!(app.prompt.is_some() && app.shown_modules().is_enabled(TASKS));
+        let _ = app.update(Message::PromptSubmit);
+        assert!(!app.shown_modules().is_enabled(TASKS) && app.module_on(TASKS));
+        assert!(config().contains("tasks = false") && config().contains("time = false"));
+
+        // Běžící aplikace a otevřený vault zůstaly, jak byly.
+        assert!(app.editor.wraps());
+        assert!((app.theme.font.size - size).abs() < f32::EPSILON);
+        assert_eq!(format!("{:?}", app.keymap), keymap);
+        assert!(!open.path().join(".samar/config.toml").exists());
+        assert!(!open.path().join(".samar/theme.toml").exists());
+
+        // Pravidla vrstev platí stejně: jen globální volba jde do společného souboru, přímé
+        // mazání jen pro všechny vaulty.
+        app.settings_message(SettingsMessage::Set("images.network", Value::Bool(true)));
+        let shared = fs::read_to_string(global.path().join("config.toml")).unwrap();
+        assert!(shared.contains("network = true"), "{shared}");
+        assert!(!config().contains("network"));
+        let state = state_of(&app, "images.network", scope);
+        assert_eq!(state.value, Value::Bool(true));
+        let direct = Value::Text("direct".into());
+        app.settings_message(SettingsMessage::Set("files.delete-to", direct));
+        assert!(!config().contains("direct"));
+        let window = app.settings.as_ref().unwrap();
+        assert!(window.errors.contains_key("files.delete-to"));
+
+        // Zpět u otevřeného vaultu jsou zase jeho hodnoty.
+        app.settings_message(SettingsMessage::Scope(Scope::Vault));
+        assert_eq!(
+            state_of(&app, "editor.wrap", Scope::Vault).value,
+            Value::Bool(true)
+        );
+        assert!(app.shown_modules().is_enabled(TOC));
+    }
+
+    #[test]
+    fn a_vanished_vault_returns_the_window_to_the_open_one() {
+        let ([other, _open, _global], _path, mut app) = two_vaults();
+        app.settings_message(SettingsMessage::Section("files"));
+        drop(other);
+        app.settings_message(SettingsMessage::Scope(Scope::Global));
+        let gone = app.recent.paths()[1].clone();
+        app.settings_message(SettingsMessage::Scope(Scope::Other(gone)));
+        let window = app.settings.as_ref().unwrap();
+        assert_eq!(window.scope, Scope::Vault);
+        assert!(window.errors.contains_key(SCOPE_ERROR));
+    }
+
+    #[test]
+    fn without_a_vault_the_shared_and_known_vaults_can_be_set() {
+        let ([_other, _open, global], path, app_before) = two_vaults();
+        let mut app = app();
+        app.global_config = Some(global.path().join("config.toml"));
+        app.recent = app_before.recent.clone();
+        let _ = app.open_settings();
+        let window = app.settings.as_ref().unwrap();
+        assert_eq!((&window.scope, window.scopes.len()), (&Scope::Global, 3));
+        app.settings_message(SettingsMessage::Set("editor.wrap", Value::Bool(false)));
+        let shared = fs::read_to_string(global.path().join("config.toml")).unwrap();
+        assert!(shared.contains("wrap = false"), "{shared}");
+        let state = state_of(&app, "editor.wrap", Scope::Global);
+        assert_eq!((state.value, state.own), (Value::Bool(false), true));
+        let scope = Scope::Other(path.clone());
+        app.settings_message(SettingsMessage::Scope(scope.clone()));
+        assert!(state_of(&app, "editor.wrap", scope).inherited);
+        app.settings_message(SettingsMessage::Set("editor.indent", Value::Int(4)));
+        let config = fs::read_to_string(path.join(".samar/config.toml")).unwrap();
+        assert!(config.contains("indent = 4"), "{config}");
+        // Otevřený vault okno převezme.
+        let _ = app.open_vault(&path);
+        assert_eq!(app.settings.as_ref().unwrap().scope, Scope::Vault);
+        assert_eq!(
+            state_of(&app, "editor.indent", Scope::Vault).value,
+            Value::Int(4)
+        );
     }
 
     #[test]
@@ -2029,7 +3333,7 @@ mod tests {
         for page in ["general", "appearance", "editor", "files", "keys"] {
             assert!(switch(page), "{page}");
         }
-        assert!(!switch("about"));
+        assert!(!switch("about") && !switch(VAULTS));
         // Volba mapy je vždy globální, rozšíření ale jde nastavit v obou vrstvách.
         assert!(switch(ModuleGroup::Blocks.id()));
         assert!(switch(ModuleGroup::Tasks.id()));
@@ -2056,9 +3360,30 @@ mod tests {
         assert!(has(&found(&app, "editoru  pismo"), "theme.font.editor"));
         assert!(!has(&found(&app, "editoru nesmysl"), "theme.font.editor"));
         // Název modulu slova doplní, ale sám jeho volby nevypíše.
-        assert!(has(&found(&app, "synchronizace heslo"), "sync.password"));
+        assert!(has(&found(&app, "jira token"), "jira.token"));
         let sync = found(&app, "synchronizace");
-        assert!(sync.contains(&Hit::Module(SYNC)) && !has(&sync, "sync.url"));
+        assert!(sync.contains(&Hit::Module(SYNC)));
+        // Připojení k WebDAV je na stránce Vaulty, dřívější společné volby se nenabízejí.
+        for query in ["webdav", "synchronizace", "vault", "sync.url", "heslo"] {
+            let groups = app.settings_hits(query);
+            assert_eq!(
+                groups.iter().any(|group| group.page == VAULTS),
+                query != "sync.url",
+                "{query}"
+            );
+            assert!(
+                !found(&app, query)
+                    .iter()
+                    .any(|hit| matches!(hit, Hit::Setting(s) if s.section == SYNC)),
+                "{query}"
+            );
+        }
+        // Seznam skrytých voleb odpovídá schématu modulu.
+        let shared: Vec<&str> = super::super::modules::sync_settings()
+            .iter()
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(shared, SHARED_CONNECTION);
         // Zkratky podle názvu akce, oddíly podle názvu.
         assert!(found(&app, "hledat dalsi").contains(&Hit::Key("find-next")));
         assert_eq!(app.settings_hits("o aplikaci")[0].page, "about");
@@ -2085,11 +3410,111 @@ mod tests {
         let (_dir, _global, app) = layered("", "");
         for query in ["pismo", "slozka", "graf"] {
             let groups = app.settings_hits(query);
-            assert!(groups.iter().map(HitGroup::best).is_sorted(), "{query}");
+            // Zkratky jsou vždy až za stránkami a volbami.
+            let others = groups.iter().filter(|group| !group.only_shortcuts());
+            assert!(others.map(HitGroup::best).is_sorted(), "{query}");
+            assert!(
+                groups.iter().map(HitGroup::only_shortcuts).is_sorted(),
+                "{query}"
+            );
             for group in groups {
                 assert!(group.items.iter().map(|(rank, _)| *rank).is_sorted());
             }
         }
+    }
+
+    #[test]
+    fn pages_are_found_by_card_names_and_synonyms() {
+        let (_dir, _global, mut app) = layered("", "");
+        for (query, page) in [
+            ("motiv", "appearance"),
+            ("téma", "appearance"),
+            ("tmavý", "appearance"),
+            ("světlý motiv", "appearance"),
+            ("barvy", "appearance"),
+            ("webdav", VAULTS),
+            ("odebrat vault", VAULTS),
+            ("smazat vault", VAULTS),
+            ("zrušit vault", VAULTS),
+            ("odpojit", VAULTS),
+            ("přílohy a obrázky", "files"),
+        ] {
+            assert_eq!(app.settings_hits(query)[0].page, page, "{query}");
+            app.settings_message(SettingsMessage::Search(query.to_owned()));
+            app.settings_message(SettingsMessage::SearchSubmit);
+            assert_eq!(app.settings.as_ref().unwrap().section, page, "{query}");
+        }
+        // Karta najde i volby, které na ní jsou.
+        let hits = app.settings_hits("přílohy a obrázky");
+        assert!(
+            hits[0]
+                .items
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::Setting(s) if s.key == "images.network"))
+        );
+    }
+
+    #[test]
+    fn the_theme_is_read_only_for_all_vaults() {
+        let (dir, global, mut app) = layered("", "");
+        app.theme_path = Some(dir.path().join(".samar/theme.toml"));
+        app.settings_message(SettingsMessage::Scope(Scope::Global));
+        for message in [
+            SettingsMessage::Set("theme.preset", Value::Text("light".into())),
+            SettingsMessage::Step("theme.font.size", 2),
+            SettingsMessage::Draft("theme.colors.accent", "#123456".into()),
+            SettingsMessage::Commit("theme.colors.accent"),
+            SettingsMessage::Reset("theme.preset"),
+        ] {
+            app.settings_message(message);
+        }
+        assert!(!dir.path().join(".samar/theme.toml").exists());
+        assert!(!fs::read_to_string(&global).unwrap().contains("theme"));
+        assert!(app.settings.as_ref().unwrap().drafts.is_empty());
+        // V rozsahu vaultu zápis funguje.
+        app.settings_message(SettingsMessage::Scope(Scope::Vault));
+        app.settings_message(SettingsMessage::Step("theme.font.size", 2));
+        assert!(dir.path().join(".samar/theme.toml").exists());
+    }
+
+    #[test]
+    fn a_dismissed_config_warning_returns_only_when_its_text_changes() {
+        let (_dir, global, mut app) = layered("[editor\n", "");
+        let wrap = |app: &mut Samar, on: bool| {
+            app.settings_message(SettingsMessage::Set("editor.wrap", Value::Bool(on)));
+        };
+        let sentence = |app: &Samar| {
+            let notice = app.notice.as_deref();
+            notice.and_then(|n| n.lines().next()).map(str::to_owned)
+        };
+        let on_line = |line: usize| {
+            Some(format!(
+                "Společné nastavení se nepodařilo načíst: chyba v global.toml na řádku {line}."
+            ))
+        };
+        wrap(&mut app, false);
+        assert_eq!(sentence(&app), on_line(1));
+        let _ = app.update(Message::DismissNotice);
+        wrap(&mut app, true);
+        assert_eq!(app.notice, None, "zavřené varování se nevrací");
+        // Jiná zavřená hláška na to nemá vliv.
+        app.notice = Some("Něco se nepovedlo.".to_owned());
+        let _ = app.update(Message::DismissNotice);
+        wrap(&mut app, false);
+        assert_eq!(app.notice, None);
+        // Jiná chyba se ukáže, a po ní i ta původní.
+        fs::write(&global, "[editor]\nindent = = 2\n").unwrap();
+        wrap(&mut app, true);
+        assert_eq!(sentence(&app), on_line(2));
+        fs::write(&global, "[editor\n").unwrap();
+        wrap(&mut app, false);
+        assert_eq!(sentence(&app), on_line(1));
+        // Nové otevření Nastavení si zavřené hlášky nepamatuje.
+        let _ = app.update(Message::DismissNotice);
+        app.close_settings();
+        let _ = app.open_settings();
+        wrap(&mut app, true);
+        assert_eq!(sentence(&app), on_line(1));
     }
 
     #[test]
@@ -2138,7 +3563,7 @@ mod tests {
             .trim()
             .trim_end_matches('.');
         let source = format!("[[toolbar.item]]\n{}\n", example.replace(", ", "\n"));
-        let config: samar_core::VaultConfig = toml::from_str(&source).unwrap();
+        let config: VaultConfig = toml::from_str(&source).unwrap();
         let (items, warnings) = config.toolbar_items();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(items.len(), 1, "{source}");
@@ -2166,6 +3591,7 @@ mod tests {
             "tajne-heslo-1".into(),
         ));
         app.settings_message(SettingsMessage::Commit("sync.password"));
+        settle(&mut app);
         let written = fs::read_to_string(&global).unwrap_or_default();
         assert!(!written.contains("tajne-heslo-1"), "{written}");
         assert_eq!(
@@ -2173,12 +3599,13 @@ mod tests {
             Ok(Some("tajne-heslo-1".to_owned()))
         );
         assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("klíčenky"))
+            app.message().contains("klíčenky"),
+            "volba v okně není, řekne to stavový řádek"
         );
-        // Výchozí hodnota heslo smaže i z klíčenky.
+        // Potvrzené smazání heslo odebere i z klíčenky.
         app.settings_message(SettingsMessage::Reset("sync.password"));
+        let _ = app.update(Message::PromptSubmit);
+        settle(&mut app);
         assert_eq!(crate::secrets::lookup("sync.password"), Ok(None));
     }
 
@@ -2235,24 +3662,29 @@ mod tests {
         app.workspace =
             Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
         app.load_modules();
-        assert_eq!(app.jira_config().unwrap().token, "stary-token");
+        assert_eq!(app.jira_config().unwrap().unwrap().token, "stary-token");
         // Uložení v Nastavení token přesune do klíčenky a ze souboru zmizí.
         let _ = app.open_settings();
         app.settings_message(SettingsMessage::Draft("jira.token", "novy-token".into()));
         app.settings_message(SettingsMessage::Commit("jira.token"));
+        settle(&mut app);
         let written = fs::read_to_string(&global).unwrap();
         assert!(!written.contains("token"), "{written}");
         assert_eq!(
             crate::secrets::lookup("jira.token"),
             Ok(Some("novy-token".to_owned()))
         );
-        assert_eq!(app.jira_config().unwrap().token, "novy-token");
+        assert!(app.jira_config().is_none(), "token se čte na pozadí");
+        settle(&mut app);
+        assert_eq!(app.jira_config().unwrap().unwrap().token, "novy-token");
         app.settings_message(SettingsMessage::Reset("jira.token"));
+        let _ = app.update(Message::PromptSubmit);
+        settle(&mut app);
         assert_eq!(crate::secrets::lookup("jira.token"), Ok(None));
     }
 
     #[test]
-    fn without_a_keyring_the_password_stays_in_config_toml_with_a_notice() {
+    fn without_a_keyring_the_password_goes_to_config_toml_only_with_consent() {
         let dir = vault_dir(&[("a.md", "A")]);
         let _tool = crate::secrets::tests::no_tool();
         let global = dir.path().join("global.toml");
@@ -2261,14 +3693,28 @@ mod tests {
             Some(crate::workspace::Workspace::open_with(dir.path(), Some(global.clone())).unwrap());
         app.load_modules();
         let _ = app.open_settings();
-        app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
-        app.settings_message(SettingsMessage::Commit("sync.password"));
+        let type_it = |app: &mut Samar| {
+            app.settings_message(SettingsMessage::Draft("sync.password", "heslo-2".into()));
+            app.settings_message(SettingsMessage::Commit("sync.password"));
+            settle(app);
+            assert!(!global.exists(), "bez souhlasu se nic nezapíše");
+            assert!(matches!(
+                app.prompt,
+                Some(Prompt::PlainOption {
+                    key: "sync.password",
+                    locked: false
+                })
+            ));
+            assert!(!format!("{:?}{:?}", app.prompt, app.keyring).contains("heslo-2"));
+        };
+        type_it(&mut app);
+        let _ = app.update(Message::PromptCancel);
+        assert!(!global.exists() && app.prompt.is_none());
+        assert!(app.settings.as_ref().unwrap().drafts.is_empty());
+        type_it(&mut app);
+        let _ = app.update(Message::PromptSubmit);
         assert!(fs::read_to_string(&global).unwrap().contains("heslo-2"));
-        assert!(
-            app.notice
-                .as_deref()
-                .is_some_and(|n| n.contains("config.toml"))
-        );
+        assert!(app.message().contains("config.toml"));
     }
 
     #[test]
@@ -2458,8 +3904,8 @@ mod tests {
     }
 
     #[test]
-    fn unsaved_list_text_survives_a_jump_within_the_page() {
-        let (_dir, global, mut app) = layered("[[editor.rule]]\nfolder = \"Společná\"\n", "");
+    fn unsaved_list_text_survives_until_settings_close() {
+        let (dir, global, mut app) = layered("[[editor.rule]]\nfolder = \"Společná\"\n", "");
         app.settings_message(SettingsMessage::Section("editor"));
         let text = |app: &Samar| app.settings_blocks["editor.rule"].text();
         let draft = "# rozepsáno";
@@ -2474,14 +3920,73 @@ mod tests {
         assert_eq!(app.settings.as_ref().unwrap().section, "editor");
         assert!(text(&app).contains(draft));
         app.settings_message(SettingsMessage::Discard("editor.indent"));
-        // Odchod na jinou stránku neuložený text zahodí, stejně tak změna rozsahu.
+        // Text přežije i odchod na jinou stránku.
         app.settings_message(SettingsMessage::Section("files"));
         app.settings_message(SettingsMessage::Section("editor"));
-        assert!(!text(&app).contains(draft));
-        write(&mut app);
+        assert!(text(&app).contains(draft));
+        let asked = |app: &Samar, after: &After| {
+            matches!(
+                &app.prompt,
+                Some(Prompt::UnsavedSettings { what: Unsaved::Block("editor.rule"), next })
+                    if next == after
+            )
+        };
+        // Změna rozsahu i zavření se nejdřív zeptají; „Zpět k úpravám“ nechá vše být.
+        app.settings_message(SettingsMessage::Section("files"));
         app.settings_message(SettingsMessage::Scope(Scope::Global));
+        assert!(asked(&app, &After::Scope(Scope::Global)));
+        let window = app.settings.as_ref().unwrap();
+        assert_eq!(
+            (&window.scope, window.section, window.focus),
+            (&Scope::Vault, "editor", Some("editor.rule"))
+        );
+        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none() && text(&app).contains(draft));
+        // Zahození dokončí změnu rozsahu.
+        app.settings_message(SettingsMessage::Scope(Scope::Global));
+        let _ = app.update(Message::Settings(SettingsMessage::DiscardUnsaved));
+        assert_eq!(app.settings.as_ref().unwrap().scope, Scope::Global);
         assert!(text(&app).contains("Společná"), "{}", text(&app));
-        assert!(!fs::read_to_string(global).unwrap().contains(draft));
+        assert!(!fs::read_to_string(&global).unwrap().contains(draft));
+        app.settings_message(SettingsMessage::Scope(Scope::Vault));
+        assert!(app.prompt.is_none(), "beze změny se neptá");
+
+        // Uložit při zavření: neplatný text Nastavení nezavře, platný ano.
+        let put = |app: &mut Samar, toml: &str| {
+            *app.settings_blocks.get_mut("editor.rule").unwrap() =
+                iced::widget::text_editor::Content::with_text(toml);
+        };
+        put(&mut app, "homepage = \"x\"");
+        app.settings_message(SettingsMessage::Close);
+        assert!(asked(&app, &After::Close));
+        let _ = app.update(Message::PromptSubmit);
+        let window = app.settings.as_ref().expect("zůstalo otevřené");
+        assert!(window.errors.contains_key("editor.rule") && app.prompt.is_none());
+        put(
+            &mut app,
+            "[[editor.rule]]\nfolder = \"Deník\"\nmode = \"reading\"\n",
+        );
+        app.settings_message(SettingsMessage::Close);
+        let _ = app.update(Message::PromptSubmit);
+        assert!(app.settings.is_none());
+        let config = fs::read_to_string(dir.path().join(".samar/config.toml")).unwrap();
+        assert!(config.contains("Deník"), "{config}");
+    }
+
+    #[test]
+    fn opening_another_vault_asks_about_unsaved_list_text() {
+        let ([_other, open, _global], path, mut app) = two_vaults();
+        app.settings_message(SettingsMessage::Section("editor"));
+        *app.settings_blocks.get_mut("editor.rule").unwrap() =
+            iced::widget::text_editor::Content::with_text("# rozepsáno");
+        let root = |app: &Samar| app.workspace.as_ref().unwrap().vault().root().to_owned();
+        let before = root(&app);
+        let _ = app.update(Message::OpenVault(path.clone()));
+        assert_eq!(root(&app), before);
+        assert!(app.prompt.is_some());
+        let _ = app.update(Message::Settings(SettingsMessage::DiscardUnsaved));
+        assert_eq!(root(&app), path);
+        assert!(open.path().exists());
     }
 
     #[test]
@@ -2543,7 +4048,7 @@ mod tests {
         assert!(
             matches!(
                 &app.prompt,
-                Some(crate::app::Prompt::ConfirmModuleOff { id, dependents, .. })
+                Some(Prompt::ConfirmModuleOff { id, dependents, .. })
                     if *id == DAILY_NOTES && dependents == &["Kalendář"]
             ),
             "{:?}",

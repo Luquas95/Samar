@@ -30,6 +30,7 @@ mod recent;
 pub mod rescue;
 mod session;
 pub mod settings;
+pub mod sync_connections;
 mod templates;
 mod text_format;
 mod timelog;
@@ -56,7 +57,7 @@ pub use module::{
 };
 pub use path_list::PathList;
 pub use property_types::PropertyTypes;
-pub use recent::{RecentVaults, UiState, VaultLayout};
+pub use recent::{KeyringLeftover, RecentVaults, ServerContact, UiState, VaultLayout};
 pub use session::{Conflict, ContentHash, External, NoteSession, SaveError};
 pub use templates::{TemplateError, read_template, template_names};
 pub use text_format::{TextFormat, normalized};
