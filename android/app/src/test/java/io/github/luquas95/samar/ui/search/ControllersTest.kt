@@ -379,6 +379,17 @@ class LinksControllerTest {
         }
 
     @Test
+    fun missingNoteOpensAtTemplateCursor() =
+        runTest {
+            source.templateFor = { "Šablona" }
+            source.renderedTemplate = { _, _ -> RenderedTemplate(text = "# Nová\n- \n", cursor = 9) }
+            val controller = LinksController(backgroundScope, { source }, "Úvod.md")
+            controller.createMissing("Nová")
+            settle()
+            assertEquals(OpenRequest("Nová.md", cursor = 9), controller.state.value.open)
+        }
+
+    @Test
     fun existingNoteIsOnlyOpened() =
         runTest {
             source.files["Nová.md"] = "text"

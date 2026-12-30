@@ -230,8 +230,8 @@ class MainActivity : ComponentActivity() {
                     owner = filesEntry,
                     permissionGranted = permission.granted,
                     snackbar = snackbar,
-                    onOpenNote = { path ->
-                        navController.openFromPanel(Route.Editor(path))
+                    onOpenNote = { path, cursor ->
+                        navController.openFromPanel(Route.Editor(path, cursor = cursor))
                         panel.closeIfModal()
                     },
                     onNavigate = { route -> navController.navigate(route) { launchSingleTop = true } },

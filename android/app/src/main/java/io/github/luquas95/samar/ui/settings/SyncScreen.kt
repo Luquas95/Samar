@@ -1,6 +1,7 @@
 package io.github.luquas95.samar.ui.settings
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ import io.github.luquas95.samar.ui.shell.TopBarNavigation
 import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 import io.github.luquas95.samar.ui.theme.Lucide
+import io.github.luquas95.samar.ui.theme.SamarAlertDialog
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -156,12 +158,31 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
             // Pole šifrování ve formuláři být nemusí; hláška u tlačítka zůstane.
         }
     }
+    // Odchod s rozepsaným formulářem se nejdřív zeptá (systémové Zpět i šipka v liště).
+    val leave: () -> Unit = { if (viewModel.requestLeave()) onBack() }
+    BackHandler(enabled = state.unsavedEdits && !state.confirmLeave, onBack = leave)
+    if (state.confirmLeave) {
+        SamarAlertDialog(
+            onDismissRequest = viewModel::stay,
+            title = { Text(stringResource(R.string.settings_sync_discard_title)) },
+            text = { Text(stringResource(R.string.settings_sync_discard_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.discardEdits()
+                        onBack()
+                    },
+                ) { Text(stringResource(R.string.settings_sync_discard_action)) }
+            },
+            dismissButton = { TextButton(onClick = viewModel::stay) { Text(stringResource(R.string.settings_sync_discard_stay)) } },
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 colors = samarTopBarColors(),
                 title = { Text(stringResource(R.string.settings_title_sync)) },
-                navigationIcon = { TopBarNavigation(onBack = onBack) },
+                navigationIcon = { TopBarNavigation(onBack = leave) },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },

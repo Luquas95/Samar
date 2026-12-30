@@ -111,6 +111,8 @@ data class SyncRefusal(val problem: SyncProblem, val attempt: Int)
 /** Stav obrazovky Synchronizace. */
 data class SyncUiState(
     val form: SyncForm = SyncForm(),
+    /** Formulář, jak ho obrazovka naposledy načetla, předvyplnila nebo uložila (bez úprav uživatele). */
+    val baseline: SyncForm = SyncForm(),
     val saved: SyncConfig = SyncConfig(),
     val hasPassword: Boolean = false,
     val hasPassphrase: Boolean = false,
@@ -125,6 +127,8 @@ data class SyncUiState(
     val refusal: SyncRefusal? = null,
     val saving: Boolean = false,
     val saveOutcome: SaveOutcome? = null,
+    /** Odchod z obrazovky čeká na odpověď „Zahodit neuložené změny?“. */
+    val confirmLeave: Boolean = false,
     val running: Boolean = false,
     val manual: ManualWorkState = ManualWorkState.IDLE,
     val sync: SyncState = SyncState(),
@@ -134,6 +138,10 @@ data class SyncUiState(
         get() =
             form != SyncForm.of(saved) || passwordDraft.isNotEmpty() || passphraseDraft.isNotEmpty() ||
                 (vaultRoot != null && saved.url.isNotEmpty() && saved.vaultRoot != vaultRoot)
+
+    /** Rozepsal uživatel ve formuláři něco, co by odchodem z obrazovky zmizelo? */
+    val unsavedEdits: Boolean
+        get() = form != baseline || passwordDraft.isNotEmpty() || passphraseDraft.isNotEmpty()
 
     /** Chybí v uloženém nastavení něco pro běh? */
     val savedProblems: List<SyncProblem>
@@ -198,6 +206,7 @@ class SyncViewModel(
         val saved = configStore.load()
         return SyncUiState(
             form = SyncForm.of(saved),
+            baseline = SyncForm.of(saved),
             saved = saved,
             hasPassword = secrets.has(SecretKind.PASSWORD),
             hasPassphrase = secrets.has(SecretKind.PASSPHRASE),
@@ -228,7 +237,37 @@ class SyncViewModel(
             } catch (error: SamarException) {
                 null
             } ?: return
-        mutable.update { if (it.form.url.isEmpty()) it.copy(form = form) else it }
+        // Předvyplnění není úprava uživatele: odchod bez dalších změn se neptá.
+        mutable.update { if (it.form.url.isEmpty()) it.copy(form = form, baseline = form) else it }
+    }
+
+    /**
+     * Uživatel chce odejít (systémové Zpět, šipka v liště). `true` = odejít hned; s rozepsanými
+     * změnami se nejdřív zeptá ([SyncUiState.confirmLeave]) a vrátí `false`.
+     */
+    fun requestLeave(): Boolean {
+        if (!mutable.value.unsavedEdits) return true
+        mutable.update { it.copy(confirmLeave = true) }
+        return false
+    }
+
+    /** Odpověď „Zůstat“: formulář zůstane rozepsaný. */
+    fun stay() {
+        mutable.update { it.copy(confirmLeave = false) }
+    }
+
+    /** Odpověď „Zahodit“: formulář se vrátí k uloženému stavu; obrazovka pak odejde. */
+    fun discardEdits() {
+        mutable.update {
+            it.copy(
+                confirmLeave = false,
+                form = it.baseline,
+                passwordDraft = "",
+                passphraseDraft = "",
+                formProblems = emptyList(),
+                refusal = null,
+            )
+        }
     }
 
     fun onForm(transform: (SyncForm) -> SyncForm) {
@@ -303,6 +342,7 @@ class SyncViewModel(
                     saving = false,
                     saved = config,
                     form = SyncForm.of(config),
+                    baseline = SyncForm.of(config),
                     passwordDraft = "",
                     passphraseDraft = "",
                     hasPassword = secrets.has(SecretKind.PASSWORD),

@@ -82,5 +82,5 @@ fun NavGraphBuilder.searchGraph(navController: NavHostController) {
 /** Otevře poznámku v editoru a zapíše ji mezi nedávné (rychlé otevření). */
 private fun openEditor(app: SamarApplication, navController: NavHostController, request: OpenRequest) {
     app.vaultManager.current.value?.root?.let { root -> recordRecentNote(app, root, request.path) }
-    navController.navigate(Route.Editor(request.path, request.line))
+    navController.navigate(Route.Editor(request.path, request.line, cursor = request.cursor))
 }

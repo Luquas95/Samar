@@ -24,6 +24,7 @@ private class FakePaletteBackend : PaletteBackend {
     var createdTemplate: String? = null
     var folderExists = false
     var renderError: ErrorCode? = null
+    var cursor: Int? = null
     val calls = mutableListOf<String>()
     val saved = mutableMapOf<String, String>()
 
@@ -45,7 +46,7 @@ private class FakePaletteBackend : PaletteBackend {
     override suspend fun renderTemplate(template: String, notePath: String, now: LocalDateTime): RenderedTemplate {
         calls += "render:$template"
         renderError?.let { throw SamarException(it, "šablona selhala") }
-        return RenderedTemplate("# $notePath\n")
+        return RenderedTemplate("# $notePath\n", cursor = cursor)
     }
 
     override suspend fun saveNote(path: String, text: String) {
@@ -103,6 +104,16 @@ class PaletteViewModelTest {
             )
             assertEquals("# denik/2026-12-18.md\n", backend.saved["denik/2026-12-18.md"])
             assertFalse(vm.state.value.busy)
+        }
+
+    @Test
+    fun kurzorSablonySePredaEditoru() =
+        runTest(main.dispatcher) {
+            backend.cursor = 2
+            val vm = viewModel()
+            vm.openDaily()
+            advanceUntilIdle()
+            assertEquals(PaletteEvent.OpenNote("denik/2026-12-18.md", created = true, cursor = 2), vm.events.first())
         }
 
     @Test

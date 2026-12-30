@@ -195,7 +195,7 @@ class LinksController(
                         render = { template, newPath -> vault.renderTemplate(template, newPath) },
                         save = { newPath, text -> vault.saveNote(newPath, text) },
                     )
-                mutableState.update { it.copy(creating = false, open = OpenRequest(created.path)) }
+                mutableState.update { it.copy(creating = false, open = OpenRequest(created.path, cursor = created.cursor)) }
             } catch (error: SamarException) {
                 if (error.code == ErrorCode.ALREADY_EXISTS) {
                     mutableState.update { it.copy(creating = false, open = OpenRequest(notePath)) }

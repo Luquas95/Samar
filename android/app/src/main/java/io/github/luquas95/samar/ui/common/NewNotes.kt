@@ -8,8 +8,9 @@ import io.github.luquas95.samar.core.SamarException
 /**
  * Nově založená poznámka. [path] = skutečná cesta (jádro ji může upravit), [templateProblem] =
  * text chyby šablony k ohlášení (`null` = bez šablony, v pořádku, nebo šablony v jádru ještě nejsou).
+ * [cursor] = kam má editor postavit kurzor (UTF-16 v uloženém textu, značka `{{cursor}}` šablony).
  */
-data class NewNote(val path: String, val templateProblem: String? = null)
+data class NewNote(val path: String, val templateProblem: String? = null, val cursor: Int? = null)
 
 /**
  * Založí poznámku [path] a vyplní šablonu, kterou k ní určila pravidla vaultu
@@ -31,7 +32,11 @@ suspend fun createNoteWithTemplate(
     return try {
         val rendered = render(template, created.path)
         if (rendered.text.isNotEmpty()) save(created.path, rendered.text)
-        NewNote(created.path, rendered.errors.takeIf { it.isNotEmpty() }?.joinToString("; "))
+        NewNote(
+            created.path,
+            rendered.errors.takeIf { it.isNotEmpty() }?.joinToString("; "),
+            rendered.cursor?.coerceIn(0, rendered.text.length),
+        )
     } catch (error: SamarException) {
         NewNote(created.path, if (error.code == ErrorCode.NOT_IMPLEMENTED) null else error.message.orEmpty())
     }

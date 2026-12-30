@@ -38,7 +38,8 @@ sealed interface IncomingRequest {
 
 /** Kam má obrazovka stromu přejít (jednorázově, pak [FilesViewModel.navigated]). */
 sealed interface FilesTarget {
-    data class OpenNote(val path: String) : FilesTarget
+    /** [cursor] = kam postavit kurzor (UTF-16, značka `{{cursor}}` šablony právě založené poznámky). */
+    data class OpenNote(val path: String, val cursor: Int? = null) : FilesTarget
 
     /** Soubor, který Samar neupravuje: otevřít v jiné aplikaci (absolutní cesta). */
     data class OpenExternal(val absolutePath: String) : FilesTarget
@@ -597,7 +598,7 @@ class FilesViewModel(
                     )
                 created.templateProblem?.let { notify(UiMessage.Res(R.string.vault_template_failed, listOf(it))) }
                 expandTo(current, created.path)
-                state.update { it.copy(dialog = null, target = FilesTarget.OpenNote(created.path)) }
+                state.update { it.copy(dialog = null, target = FilesTarget.OpenNote(created.path, created.cursor)) }
                 reloadTree()
             } catch (error: SamarException) {
                 nameFailed(dialog, error, isNote = true)

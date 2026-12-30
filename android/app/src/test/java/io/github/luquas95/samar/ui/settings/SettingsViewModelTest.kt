@@ -117,6 +117,9 @@ internal class FakeSettingsBackend : SettingsBackend {
     var rebuilds = 0
     var applied = 0
 
+    /** Globální vrstva `config.toml`, jak ji vrátí [readConfig]. */
+    var globalConfig: JsonObject = JsonObject(emptyMap())
+
     override suspend fun info(): VaultInfo {
         failInfo?.let { throw it }
         return VaultInfo(name = "projekty", root = "/storage/emulated/0/projekty", warnings = warnings)
@@ -124,7 +127,8 @@ internal class FakeSettingsBackend : SettingsBackend {
 
     override suspend fun schema(): SettingsSchema = TestSchema.schema(global, vault)
 
-    override suspend fun readConfig(scope: ConfigScope): JsonObject = JsonObject(emptyMap())
+    override suspend fun readConfig(scope: ConfigScope): JsonObject =
+        if (scope == ConfigScope.GLOBAL) globalConfig else JsonObject(emptyMap())
 
     override suspend fun writeSetting(scope: ConfigScope, key: String, value: JsonElement): List<String> {
         failWrite?.let { throw it }

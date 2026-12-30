@@ -43,7 +43,7 @@ import io.github.luquas95.samar.ui.theme.LocalSamarPalette
 internal fun PaletteScreen(
     viewModel: PaletteViewModel,
     onCommand: (PaletteCommand) -> Unit,
-    onOpenNote: (path: String, templateProblem: String?, created: Boolean) -> Unit,
+    onOpenNote: (path: String, templateProblem: String?, created: Boolean, cursor: Int?) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -63,7 +63,7 @@ internal fun PaletteScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is PaletteEvent.OpenNote -> currentOpen(event.path, event.templateProblem, event.created)
+                is PaletteEvent.OpenNote -> currentOpen(event.path, event.templateProblem, event.created, event.cursor)
                 is PaletteEvent.Failed -> snackbar.showSnackbar(currentResources.getString(R.string.palette_daily_failed, event.text))
                 PaletteEvent.NoVault -> snackbar.showSnackbar(currentResources.getString(R.string.palette_no_vault))
             }

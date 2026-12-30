@@ -24,6 +24,20 @@ class MarkdownEditsTest {
         assertEquals(text.length, lineStartOfIndex(text, 10))
     }
 
+    @Test
+    fun cursorFallsBackToLineThenEnd() {
+        val text = "# Den\n## Poznámky\n- \n"
+        val cursor = text.indexOf("- ") + 2
+        assertEquals(cursor, cursorOrFallback(text, cursor, line = 2))
+        assertEquals(text.length, cursorOrFallback(text, text.length, line = null))
+        // Text je kratší než pozice: začátek řádku, bez řádku konec textu.
+        assertEquals(6, cursorOrFallback("# Den\nx", 40, line = 1))
+        assertEquals(7, cursorOrFallback("# Den\nx", 40, line = 9))
+        assertEquals(7, cursorOrFallback("# Den\nx", 40, line = null))
+        assertEquals(0, cursorOrFallback("", 3, line = null))
+        assertEquals(0, cursorOrFallback("abc", -1, line = 0))
+    }
+
     // --- Prefix seznamu ---
 
     @Test

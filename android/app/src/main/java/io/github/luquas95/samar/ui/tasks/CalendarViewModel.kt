@@ -37,6 +37,8 @@ import kotlinx.coroutines.launch
 /** Nová periodická poznámka čeká na odpovědi na otázky šablony. */
 data class PendingNote(
     val period: Period,
+    /** Začátek období poznámky (den, pondělí týdne, první den měsíce): datum pro šablonu. */
+    val start: LocalDate,
     val path: String,
     val form: TemplateForm,
     /** Poznámka už je založená (šablonu určila až pravidla složky z `createNote`). */
@@ -46,8 +48,13 @@ data class PendingNote(
 /** Chyba při otevírání nebo zakládání; [fallbackPath] = poznámka už existuje, jde otevřít prázdná. */
 data class OpenFailure(val message: UiMessage, val fallbackPath: String?)
 
-/** Šablona se vyplnila s chybami výrazů; po potvrzení se poznámka otevře. */
-data class FilledWithWarnings(val path: String, val line: Int?, val warnings: TemplateWarnings)
+/** Šablona se vyplnila s chybami výrazů; po potvrzení se poznámka otevře ([cursor] = místo `{{cursor}}`). */
+data class FilledWithWarnings(
+    val path: String,
+    val line: Int?,
+    val warnings: TemplateWarnings,
+    val cursor: Int? = null,
+)
 
 /** Stav obrazovky Kalendář. */
 data class CalendarUiState(
@@ -82,8 +89,17 @@ data class CalendarUiState(
 }
 
 sealed interface CalendarEvent {
-    /** [created] = poznámka se právě založila, editor má rovnou dostat klávesnici. */
-    data class OpenNote(val path: String, val line: Int?, val created: Boolean = false) : CalendarEvent
+    /**
+     * [created] = poznámka se právě založila, editor má rovnou dostat klávesnici. [cursor] =
+     * přesná pozice kurzoru v textu (UTF-16, značka `{{cursor}}` šablony); [line] je pak její
+     * řádek pro případ, že pozice v otevřeném textu nesedí.
+     */
+    data class OpenNote(
+        val path: String,
+        val line: Int?,
+        val created: Boolean = false,
+        val cursor: Int? = null,
+    ) : CalendarEvent
 }
 
 /**
@@ -221,6 +237,7 @@ class CalendarViewModel(
         val current = backend ?: return
         if (state.value.busy) return
         state.update { it.copy(busy = true, failure = null) }
+        val start = CalendarMath.periodStart(period, date)
         viewModelScope.launch {
             var createdPath: String? = null
             try {
@@ -253,9 +270,9 @@ class CalendarViewModel(
                 }
                 val questions = current.templateQuestions(template)
                 if (questions.isEmpty()) {
-                    fill(current, note.path, template, emptyMap(), created)
+                    fill(current, note.path, template, emptyMap(), created, start)
                 } else {
-                    val pending = PendingNote(period, note.path, TemplateForm.of(template, questions), created)
+                    val pending = PendingNote(period, start, note.path, TemplateForm.of(template, questions), created)
                     state.update { it.copy(pending = pending) }
                 }
             } catch (error: SamarException) {
@@ -277,7 +294,7 @@ class CalendarViewModel(
         state.update { it.copy(pending = null, busy = true) }
         viewModelScope.launch {
             try {
-                fill(current, pending.path, pending.form.template, pending.form.answers, pending.created)
+                fill(current, pending.path, pending.form.template, pending.form.answers, pending.created, pending.start)
             } catch (error: SamarException) {
                 val fallback = pending.path.takeIf { pending.created }
                 state.update { it.copy(failure = OpenFailure(error.toUiMessage(), fallback)) }
@@ -311,6 +328,7 @@ class CalendarViewModel(
         template: String,
         answers: Map<String, String>,
         created: Boolean,
+        start: LocalDate,
     ) {
         if (!created && createOrNull(current, path) == null) {
             open(path, null)
@@ -318,16 +336,21 @@ class CalendarViewModel(
         }
         // Od této chvíle poznámka existuje (prázdná): chyba nabídne otevřít ji bez šablony.
         try {
-            val rendered = current.renderTemplate(template, path, answers, now())
+            // Šablona dostane datum poznámky (začátek období) a aktuální čas, stejně jako na
+            // počítači: `{{date}}` v poznámce pro včerejšek je včerejšek, ne dnešek.
+            val rendered = current.renderTemplate(template, path, answers, start.atTime(now().toLocalTime()))
             val saved = current.saveNote(path, rendered.text)
-            val line = rendered.cursor?.let { CalendarMath.lineOf(rendered.text, it) }
+            val cursor = rendered.cursor?.coerceIn(0, rendered.text.length)
+            val line = cursor?.let { CalendarMath.lineOf(rendered.text, it) }
             if (saved.saved && rendered.errors.isNotEmpty()) {
                 state.update {
-                    it.copy(filled = FilledWithWarnings(path, line, TemplateWarnings(template, rendered.errors)))
+                    it.copy(filled = FilledWithWarnings(path, line, TemplateWarnings(template, rendered.errors), cursor))
                 }
+            } else if (saved.saved) {
+                open(path, line, created = true, cursor = cursor)
             } else {
                 // Neuloženo = poznámku mezitím změnil jiný program; editor ukáže její obsah.
-                open(path, if (saved.saved) line else null, created = saved.saved)
+                open(path, null)
             }
         } catch (error: SamarException) {
             state.update { it.copy(failure = OpenFailure(error.toUiMessage(), path)) }
@@ -340,7 +363,7 @@ class CalendarViewModel(
     fun acknowledgeFilled() {
         val filled = state.value.filled ?: return
         state.update { it.copy(filled = null) }
-        open(filled.path, filled.line, created = true)
+        open(filled.path, filled.line, created = true, cursor = filled.cursor)
     }
 
     /** Zavření chyby; s [openFallback] se otevře už založená (prázdná) poznámka. */
@@ -350,8 +373,8 @@ class CalendarViewModel(
         if (openFallback) failure.fallbackPath?.let { open(it, null, created = true) }
     }
 
-    private fun open(path: String, line: Int?, created: Boolean = false) {
-        eventChannel.trySend(CalendarEvent.OpenNote(path, line, created))
+    private fun open(path: String, line: Int?, created: Boolean = false, cursor: Int? = null) {
+        eventChannel.trySend(CalendarEvent.OpenNote(path, line, created, cursor))
     }
 
     private fun reloadMarks() {

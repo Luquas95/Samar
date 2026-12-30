@@ -106,7 +106,7 @@ private val WIDE_LAYOUT = 840.dp
 /** Navigace z editoru do ostatních obrazovek (řeší [editorGraph]). */
 internal class EditorNavigationActions(
     val back: () -> Unit,
-    val openNote: (path: String, line: Int?) -> Unit,
+    val openNote: (path: String, line: Int?, cursor: Int?) -> Unit,
     val openTag: (tag: String) -> Unit,
     val openLinks: (path: String) -> Unit,
     val insertTemplate: (path: String) -> Unit,
@@ -296,7 +296,7 @@ internal fun EditorScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is EditorEvent.OpenNote -> currentNavigation.openNote(event.path, event.line)
+                is EditorEvent.OpenNote -> currentNavigation.openNote(event.path, event.line, event.cursor)
                 is EditorEvent.OpenTag -> currentNavigation.openTag(event.tag)
                 is EditorEvent.OpenAttachment ->
                     if (!openExternally(context, event.absolutePath, resources.getString(R.string.editor_open_with))) {

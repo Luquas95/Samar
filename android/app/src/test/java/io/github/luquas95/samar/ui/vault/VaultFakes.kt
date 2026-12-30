@@ -30,6 +30,9 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
     var dailyPath = "Deník/2026-12-17.md"
     var dailyTemplate: String? = null
     var templates = mapOf<String, String>()
+
+    /** Pozice kurzoru (`{{cursor}}`), kterou vrátí vyplnění šablony. */
+    var templateCursor: Int? = null
     var noteTemplate: String? = null
 
     /** Chyba, kterou hodí příští volání dané funkce (jméno funkce → chyba). */
@@ -174,7 +177,7 @@ class FakeVault(override val root: String = "/storage/emulated/0/projekty") : Va
 
     override suspend fun renderTemplate(name: String, notePath: String, now: LocalDateTime): RenderedTemplate {
         call("renderTemplate")
-        return RenderedTemplate(templates[name].orEmpty())
+        return RenderedTemplate(templates[name].orEmpty(), cursor = templateCursor)
     }
 
     /** Výsledek `homepage()` (jádro vrací jen existující poznámku). */

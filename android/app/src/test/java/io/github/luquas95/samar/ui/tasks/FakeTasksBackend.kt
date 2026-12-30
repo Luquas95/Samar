@@ -23,6 +23,9 @@ class FakeTasksBackend : TasksBackend {
     val saved = mutableMapOf<String, String>()
     val rendered = mutableListOf<Pair<String, Map<String, String>>>()
 
+    /** Čas (`now`), se kterým se šablony vyplňovaly. */
+    val renderedAt = mutableListOf<LocalDateTime>()
+
     var queryResult: (String) -> TaskQueryResult = { TaskQueryResult() }
     var toggleError: SamarException? = null
     var periodic: (Period, LocalDate) -> PeriodicNote = { _, date -> PeriodicNote("Deník/$date.md", exists = false) }
@@ -77,6 +80,7 @@ class FakeTasksBackend : TasksBackend {
     ): RenderedTemplate {
         check()
         rendered += name to answers
+        renderedAt += now
         return render(name, answers)
     }
 

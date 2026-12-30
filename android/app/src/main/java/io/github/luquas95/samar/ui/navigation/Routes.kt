@@ -19,12 +19,18 @@ sealed interface Route {
 
     // Balík B (ui/editor)
 
-    /** Editor poznámky; [line] = řádek, na který skočit (z hledání, zpětných odkazů, úkolů). */
+    /**
+     * Editor poznámky; [line] = řádek, na který skočit (z hledání, zpětných odkazů, úkolů).
+     * [cursor] = přesná pozice kurzoru v textu (UTF-16), např. značka `{{cursor}}` šablony právě
+     * založené poznámky; má přednost před [line], a když v otevřeném textu nesedí, použije se
+     * [line], jinak konec textu.
+     */
     @Serializable data class Editor(
         val path: String,
         val line: Int? = null,
         /** Poznámka se právě založila k psaní: pole editoru dostane klávesnici, i když má text ze šablony. */
         val write: Boolean = false,
+        val cursor: Int? = null,
     ) : Route
 
     // Balík C (ui/search)

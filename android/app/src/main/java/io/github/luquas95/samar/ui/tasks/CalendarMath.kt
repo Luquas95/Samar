@@ -2,6 +2,7 @@ package io.github.luquas95.samar.ui.tasks
 
 import io.github.luquas95.samar.core.CalendarMonth
 import io.github.luquas95.samar.core.CoreDates
+import io.github.luquas95.samar.core.Period
 import io.github.luquas95.samar.core.StatusKind
 import io.github.luquas95.samar.core.Task
 import io.github.luquas95.samar.core.TaskQueryResult
@@ -96,6 +97,17 @@ object CalendarMath {
     /** Úkoly ze všech skupin bez opakování (úkol s více tagy může být ve více skupinách). */
     fun uniqueTasks(result: TaskQueryResult): List<Task> =
         result.groups.flatMap { it.tasks }.distinctBy { it.path to it.line }
+
+    /**
+     * První den období, do kterého patří [date]: den sám, pondělí týdne (ISO, jako jádro
+     * `Period::start`), první den měsíce. Šablona periodické poznámky dostává toto datum.
+     */
+    fun periodStart(period: Period, date: LocalDate): LocalDate =
+        when (period) {
+            Period.DAY -> date
+            Period.WEEK -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            Period.MONTH -> date.withDayOfMonth(1)
+        }
 
     /** Řádek (od 0), na kterém leží pozice [cursor] (UTF-16) v [text]. */
     fun lineOf(text: String, cursor: Int): Int {
