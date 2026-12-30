@@ -843,12 +843,19 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
         // Úkol, který už v poznámkách je (jiné zařízení ho nahrálo, nebo se ztratil stav),
         // se jen sváže; jinak by vznikl podruhé na obou stranách. Rozdíl v ostatních polích
         // se příště vyřeší jako místní změna: poznámka je zdrojem pravdy.
+        // Svazuje se jen jednoznačná shoda: stejný název i termín. Shoda jen podle názvu by
+        // mohla svázat úkol bez termínu a ten by pak položku ve službě smazal.
         let twin = scanned
             .tasks
             .iter()
             .enumerate()
-            .filter(|(_, l)| !l.taken && l.item.summary == item.summary)
-            .min_by_key(|(_, l)| (l.item != item, l.item.due != item.due))
+            .filter(|(_, l)| {
+                !l.taken
+                    && l.item.summary == item.summary
+                    && l.item.due.is_some()
+                    && l.item.due == item.due
+            })
+            .min_by_key(|(_, l)| l.item != item)
             .map(|(at, _)| at);
         if let Some(at) = twin {
             let local = &mut scanned.tasks[at];
@@ -1501,5 +1508,22 @@ mod tests {
         assert!(calendar.text().contains("STATUS:COMPLETED"));
         assert_eq!(second.read("Plan.md"), note);
         assert!(second.sync(&calendar).is_quiet());
+    }
+
+    #[test]
+    fn a_task_with_the_same_name_but_another_date_is_not_linked_to_a_foreign_item() {
+        let note = "- [ ] N\u{e1}kup\n- [ ] Zavolat 📅 2027-01-03\n";
+        let vault = Vault::new(&[("Plan.md", note), ("Prijate.md", "")]);
+        let calendar = Fake::new();
+        calendar.add("a", "UID:a\nSUMMARY:N\u{e1}kup\nDUE;VALUE=DATE:20270105");
+        calendar.add("b", "UID:b\nSUMMARY:Zavolat\nDUE;VALUE=DATE:20270109");
+        let report = vault.sync(&calendar);
+        assert_eq!(
+            (report.added_local, report.uploaded, report.deleted_remote),
+            (2, 1, 0)
+        );
+        assert_eq!(vault.read("Plan.md"), note);
+        assert!(vault.sync(&calendar).is_quiet());
+        assert_eq!(calendar.hrefs().len(), 3);
     }
 }
