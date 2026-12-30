@@ -1155,7 +1155,7 @@ impl Samar {
                     "Otevřený vault má vlastní hodnotu: {}",
                     shown_value(setting, own)
                 ),
-                c.accent,
+                c.muted,
             ));
         }
         let (control, below) = self.option_control(window, setting, &state.value);
@@ -1979,9 +1979,11 @@ impl Samar {
             )
         });
         // Rozbalená karta to píše u položek.
-        let waiting = (on && !expanded && id == modules::EXTENSIONS)
-            .then(|| self.waiting_extensions())
-            .flatten();
+        let alerts = if on && !expanded && id == modules::EXTENSIONS {
+            [self.waiting_extensions(), self.broken_extensions()]
+        } else {
+            [None, None]
+        };
         let info = row![
             self.module_badge(manifest.group, on, window.focus == Some(id)),
             column![
@@ -1991,7 +1993,12 @@ impl Samar {
                     .color(style::color(if on { c.heading } else { c.muted })),
                 self.small(sentence.to_owned(), c.muted),
             ]
-            .push(waiting.map(|waiting| self.small(waiting, c.warning)))
+            .extend(
+                alerts
+                    .into_iter()
+                    .flatten()
+                    .map(|alert| self.small(alert, c.warning))
+            )
             .spacing(3)
             .width(Length::Fill),
         ]

@@ -334,6 +334,11 @@ ukáže „otisk nesouhlasí“ i to, která oprávnění teď neplatí. Stejně
 neschválil nebo který ve vaultu chybí. Sbalená karta modulu pak píše, kolik rozšíření čeká na
 schválení. Změnu souboru na disku otevřené Nastavení pozná samo.
 
+Poškozený soubor (nebo soubor, který rozšířením není) položka označí „poškozený soubor, rozšíření
+neběží“ a schválit nejde. Blok pojmenovaný stejně jako soubor pak místo výsledku ukáže „Soubor
+zly.wasm je poškozený nebo to není rozšíření.“ Po otevření vaultu na rozšíření, která potřebují
+pozornost, upozorní stavový řádek; když jich je víc, napíše jejich počet a podrobnosti jsou u položek.
+
 „Schválit novou verzi“ (u nového souboru „Schválit soubor“) se nejdřív zeptá. Dotaz vypíše název
 rozšíření, oprávnění, která začnou platit (Čtení poznámek, Změna poznámek, Přístup k síti), cestu
 souboru ve vaultu a dosavadní i nový otisk; „Zobrazit celé otisky“ je ukáže bez zkrácení. `Enter`
@@ -343,9 +348,10 @@ Schválit jde jen soubor otevřeného vaultu.
 
 Vault smí rozšíření jen vypnout. Oprávnění, otisk ani zapnutí z jeho `config.toml` neplatí a schválit
 je nejde. Rozšíření vypnuté ve společném nastavení vault nezapne: přepínač „Zapnuté“ je u něj
-zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Odkaz „Oprávnění rozšíření se
-nastavují ve společném nastavení“ u položky s oprávněními ve vaultu přepne „Platí pro“ na Všechny
-vaulty a rozbalí tam stejné rozšíření; když tam není, předvyplní novou položku s vypnutými oprávněními.
+zamčený a souhrn píše, která oprávnění budou platit po zapnutí. Položka s oprávněními ve vaultu má
+pod souhrnem poznámku „Oprávnění zapsaná ve vaultu se nepoužijí.“ Odkaz „Otevřít ve společném
+nastavení“ u ní i u zamčeného přepínače přepne „Platí pro“ na Všechny vaulty a rozbalí tam stejné
+rozšíření; když tam není, předvyplní novou položku s vypnutými oprávněními.
 
 ## Pohledy
 

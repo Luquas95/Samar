@@ -1016,11 +1016,14 @@ impl Samar {
                     .as_ref()
                     .and_then(|ws| ws.tabs().active_path())
                     .is_some_and(|path| path != crate::workspace::HOME);
-                if restored {
-                    self.open_note_in_new_tab(&relative);
-                } else {
-                    self.open_note(&relative);
-                }
+                // Otevření poznámky nesmaže hlášky z otevírání vaultu (třeba o rozšířeních).
+                self.keeping_notice(|app| {
+                    if restored {
+                        app.open_note_in_new_tab(&relative);
+                    } else {
+                        app.open_note(&relative);
+                    }
+                });
             }
             task
         } else {

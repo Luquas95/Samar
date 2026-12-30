@@ -146,24 +146,61 @@ impl host::Host for State {
 
     fn log(&mut self, message: String) {
         // Bez řídicích znaků (escape sekvence terminálu, falešné řádky logu) a nejvýš 500 znaků.
-        let clean: String = message
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(500)
-            .collect();
-        eprintln!("rozšíření {}: {clean}", self.name);
+        eprintln!("rozšíření {}: {}", log_safe(&self.name), log_safe(&message));
     }
+}
+
+/// Text pro log: bez řídicích znaků (escape sekvence terminálu, falešné řádky logu) a nejvýš
+/// 500 znaků. Název rozšíření i text chyby mohou pocházet ze souboru, který napsal někdo jiný.
+pub fn log_safe(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(500)
+        .collect()
 }
 
 /// Technickou příčinu zapíše do logu a vrátí `text`, který uživateli řekne, co s tím.
 fn failure(name: &str, detail: &dyn std::fmt::Display, text: String) -> String {
-    eprintln!("rozšíření {name}: {detail}");
+    eprintln!(
+        "rozšíření {}: {}",
+        log_safe(name),
+        log_safe(&detail.to_string())
+    );
     text
 }
 
 /// Soubor rozšíření nejde přečíst.
 pub fn unreadable_file(name: &str) -> String {
     format!("Soubor {name}.wasm nejde přečíst. Zkontroluj, jestli k němu máš přístup.")
+}
+
+/// Proč soubor rozšíření nejde načíst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileProblem {
+    /// Není to platná komponenta.
+    Damaged,
+    /// Komponenta je platná, ale s touhle verzí aplikace nejde spustit.
+    Incompatible,
+}
+
+impl FileProblem {
+    /// Věta pro uživatele o souboru rozšíření `name`.
+    pub fn message(self, name: &str) -> String {
+        match self {
+            Self::Damaged => format!("Soubor {name}.wasm je poškozený nebo to není rozšíření."),
+            Self::Incompatible => incompatible(name),
+        }
+    }
+}
+
+/// Technickou příčinu zapíše do logu a vrátí `problem`.
+fn rejected(name: &str, detail: &wasmtime::Error, problem: FileProblem) -> FileProblem {
+    eprintln!(
+        "rozšíření {}: {}",
+        log_safe(name),
+        log_safe(&format!("{detail:#}"))
+    );
+    problem
 }
 
 /// Rozšíření je v pořádku komponenta, ale s touhle verzí aplikace nejde spustit.
@@ -187,7 +224,7 @@ fn unreadable(name: &str) -> String {
 
 /// Běh rozšíření v aplikaci nejde připravit.
 fn no_engine(detail: &dyn std::fmt::Display) -> String {
-    eprintln!("rozšíření: {detail}");
+    eprintln!("rozšíření: {}", log_safe(&detail.to_string()));
     "Rozšíření teď nejdou spustit. Zkontroluj místo na disku a spusť Samar znovu.".to_owned()
 }
 
@@ -307,6 +344,18 @@ impl Extensions {
     ) -> Result<(), String> {
         let bytes = std::fs::read(file).map_err(|e| failure(name, &e, unreadable_file(name)))?;
         self.load_bytes(name, &bytes, permissions)
+            .map_err(|problem| problem.message(name))
+    }
+
+    /// Je obsah souboru `.wasm` platná komponenta? Ověřuje se stejně jako při načtení
+    /// ([`Self::load_bytes`]), rozšíření se ale nespustí.
+    pub fn check_bytes(&self, name: &str, bytes: &[u8]) -> Result<(), FileProblem> {
+        self.component(name, bytes).map(|_| ())
+    }
+
+    fn component(&self, name: &str, bytes: &[u8]) -> Result<Component, FileProblem> {
+        Component::from_binary(&self.engine, bytes)
+            .map_err(|e| rejected(name, &e, FileProblem::Damaged))
     }
 
     /// Načte rozšíření z obsahu souboru `.wasm`; oprávnění tak platí přesně pro bajty, jejichž
@@ -316,18 +365,15 @@ impl Extensions {
         name: &str,
         bytes: &[u8],
         permissions: Permissions,
-    ) -> Result<(), String> {
-        let component = Component::from_binary(&self.engine, bytes).map_err(|e| {
-            let text = format!("Soubor {name}.wasm je poškozený nebo to není rozšíření.");
-            failure(name, &format_args!("{e:#}"), text)
-        })?;
+    ) -> Result<(), FileProblem> {
+        let component = self.component(name, bytes)?;
         let mut store = self.store(name, permissions, Arc::new(NoVault));
         let instance = Extension::instantiate(&mut store, &component, &self.linker)
-            .map_err(|e| failure(name, &format_args!("{e:#}"), incompatible(name)))?;
+            .map_err(|e| rejected(name, &e, FileProblem::Incompatible))?;
         let languages = instance
             .samar_api_blocks()
             .call_languages(&mut store)
-            .map_err(|e| failure(name, &format_args!("{e:#}"), incompatible(name)))?;
+            .map_err(|e| rejected(name, &e, FileProblem::Incompatible))?;
         self.loaded.retain(|l| l.name != name);
         self.loaded.push(Loaded {
             name: name.to_owned(),
@@ -388,6 +434,15 @@ impl Extensions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn log_text_has_no_control_characters_and_is_capped() {
+        let dirty = format!("a\u{1b}[31mb\nc{}", "x".repeat(600));
+        let clean = log_safe(&dirty);
+        assert!(clean.starts_with("a [31mb c"));
+        assert!(!clean.chars().any(char::is_control));
+        assert_eq!(clean.chars().count(), 500);
+    }
+
     use super::*;
     use std::sync::Mutex;
 
@@ -452,13 +507,23 @@ mod tests {
     fn a_broken_file_is_reported_in_plain_words() {
         let mut extensions = Extensions::new(None).unwrap();
         for bytes in [&b"soubor"[..], b"", b"\0asm\x01\0\0\0"] {
+            let problem = extensions
+                .load_bytes("prehled", bytes, Permissions::default())
+                .unwrap_err();
             assert_eq!(
-                extensions
-                    .load_bytes("prehled", bytes, Permissions::default())
-                    .unwrap_err(),
+                problem.message("prehled"),
                 "Soubor prehled.wasm je poškozený nebo to není rozšíření."
             );
+            // Ověření bez spuštění dopadne stejně jako načtení.
+            assert_eq!(extensions.check_bytes("prehled", bytes), Err(problem));
         }
+        let example = std::fs::read(example()).unwrap();
+        assert_eq!(extensions.check_bytes("slova", &example), Ok(()));
+        // Prázdná komponenta je platná, ale rozhraní rozšíření nemá.
+        assert_eq!(
+            extensions.load_bytes("prehled", b"\0asm\x0d\0\x01\0", Permissions::default()),
+            Err(FileProblem::Incompatible)
+        );
     }
 
     #[test]

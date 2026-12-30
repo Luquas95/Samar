@@ -415,9 +415,9 @@ impl Workspace {
     ) -> (bool, samar_script::Permissions, Vec<String>) {
         let (_, warning) = self.config.extension(name);
         let warnings = warning.map(|detail| {
-            eprintln!("{detail}");
+            eprintln!("{}", samar_script::log_safe(&detail));
             format!(
-                "Rozšíření {name}: v config.toml má chybnou hodnotu. Oprav ji v Nastavení → Bloky a skripty → Rozšíření."
+                "Rozšíření {name} má v config.toml chybnou hodnotu: Nastavení → Bloky a skripty → Rozšíření"
             )
         });
         let grant = |table: &toml::Table| -> Option<toml::Table> {
@@ -479,18 +479,15 @@ impl Workspace {
             let flag = own.and_then(|own| own.get(*key));
             flag.and_then(toml::Value::as_bool) == Some(true)
         });
-        let vault = asks.then(|| {
-            format!(
-                "Rozšíření {name}: oprávnění v config.toml vaultu se nepoužijí, nastavují se ve společném nastavení."
-            )
-        });
+        let vault =
+            asks.then(|| format!("Rozšíření {name}: oprávnění zapsaná ve vaultu se nepoužijí."));
         let waiting = permissions.unapproved.map(|waiting| {
             let what = if waiting.changed {
-                "soubor se od schválení změnil, oprávnění neplatí. Schval ho znovu"
+                "se změnilo, schval novou verzi"
             } else {
-                "soubor ještě není schválený, oprávnění neplatí. Schval ho"
+                "čeká na schválení"
             };
-            format!("Rozšíření {name}: {what} v Nastavení → Bloky a skripty → Rozšíření.")
+            format!("Rozšíření {name} {what}: Nastavení → Bloky a skripty → Rozšíření")
         });
         vault.into_iter().chain(waiting).collect()
     }

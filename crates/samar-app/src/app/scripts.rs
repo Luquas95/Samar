@@ -172,6 +172,16 @@ fn view_of(output: BlockOutput, open: Option<usize>) -> ScriptView {
     }
 }
 
+/// Výstup bloku rozšíření pro editor. Chyba je celá věta od rozšíření nebo o něm, ne chyba skriptu.
+fn extension_view(output: Result<Vec<samar_script::Node>, String>) -> ScriptView {
+    let (nodes, error) = match output {
+        Ok(nodes) => (nodes, None),
+        Err(message) => (Vec::new(), Some(message)),
+    };
+    let note = (nodes.is_empty() && error.is_none()).then(|| "Rozšíření nic nevypsalo.".to_owned());
+    ScriptView { nodes, error, note }
+}
+
 /// Dialog pro hodnotu pole `ui.input` v bloku.
 #[derive(Debug, Clone)]
 pub(crate) struct ScriptInputDialog {
@@ -289,6 +299,10 @@ impl Samar {
         if language == "jira" {
             return (self.jira_view(code), Vec::new());
         }
+        // Blok rozšíření, jehož soubor nejde načíst.
+        if let Some(message) = self.extensions.failed.get(language) {
+            return (extension_view(Err(message.clone())), Vec::new());
+        }
         // Blok Wasm rozšíření.
         if let Some(host) = self
             .extensions
@@ -300,20 +314,8 @@ impl Samar {
                 vault: workspace.vault().clone(),
                 pages: self.scripts.pages.clone(),
             };
-            let output = match host.render(language, code, note, Arc::new(vault)) {
-                Ok(nodes) => BlockOutput {
-                    nodes,
-                    ..BlockOutput::default()
-                },
-                Err(message) => BlockOutput {
-                    error: Some(samar_script::ScriptError {
-                        line: None,
-                        message,
-                    }),
-                    ..BlockOutput::default()
-                },
-            };
-            return (view_of(output, open), Vec::new());
+            let output = host.render(language, code, note, Arc::new(vault));
+            return (extension_view(output), Vec::new());
         }
         let script = if language == "samar-js" {
             code.to_owned()

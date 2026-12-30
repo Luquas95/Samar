@@ -933,12 +933,7 @@ impl Samar {
     pub(super) fn apply_startup(&mut self) -> iced::Task<Message> {
         // Hlášky z otevírání vaultu (chybné zkratky, rozšíření) otevření startovní stránky
         // nesmaže.
-        let earlier = self.notice.take();
-        let task = self.open_startup();
-        if self.notice.is_none() {
-            self.notice = earlier;
-        }
-        task
+        self.keeping_notice(Self::open_startup)
     }
 
     fn open_startup(&mut self) -> iced::Task<Message> {

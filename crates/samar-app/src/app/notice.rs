@@ -20,7 +20,7 @@ pub(crate) const INFO_FOR: Duration = Duration::from_secs(5);
 /// Jak často se kontroluje, jestli informace nevypršela.
 pub(crate) const INFO_TICK: Duration = Duration::from_millis(500);
 /// Nejvýš tolik znaků hlášky se vejde do stavového řádku; zbytek je v tooltipu.
-const MAX_CHARS: usize = 90;
+pub(super) const MAX_CHARS: usize = 90;
 
 /// Bublina „Zpět“ u odebrané položky seznamu.
 pub(super) const UNDO_ITEM_TIP: &str = "Vrátit odebranou položku na její místo";
@@ -45,6 +45,17 @@ impl Samar {
             .map(|info| info.text.clone())
             .or_else(|| self.notice.clone())
             .unwrap_or_default()
+    }
+
+    /// Provede akci, která hlášku přepisuje (otevření poznámky). Neselže-li, dřívější hláška
+    /// zůstane.
+    pub(super) fn keeping_notice<T>(&mut self, action: impl FnOnce(&mut Self) -> T) -> T {
+        let earlier = self.notice.take();
+        let result = action(self);
+        if self.notice.is_none() {
+            self.notice = earlier;
+        }
+        result
     }
 
     /// Ukáže informační hlášku (sama zmizí). Případná chyba zůstává vidět vedle ní.

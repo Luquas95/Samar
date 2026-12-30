@@ -24,8 +24,10 @@ const LABEL_WIDTH: f32 = 160.0;
 const TEXT_WIDTH: f32 = 260.0;
 /// Proč ve vaultu nejde rozšíření zapnout.
 const OFF_FOR_ALL: &str = "Rozšíření je vypnuté ve společném nastavení, zapnout ho jde jen s „Platí pro: Všechny vaulty“.";
-/// Odkaz u oprávnění zapsaných ve vaultu.
-const SHARED_RIGHTS: &str = "Oprávnění rozšíření se nastavují ve společném nastavení";
+/// Poznámka pod položkou s oprávněními zapsanými ve vaultu.
+const VAULT_RIGHTS: &str = "Oprávnění zapsaná ve vaultu se nepoužijí.";
+/// Odkaz, který rozbalí stejné rozšíření ve společném nastavení.
+const OPEN_SHARED: &str = "Otevřít ve společném nastavení";
 
 fn msg(block: &'static str, message: ListMessage) -> Message {
     Message::Settings(SettingsMessage::List(block, message))
@@ -90,6 +92,9 @@ impl Samar {
         }
         for entry in list.beside(key) {
             rows = rows.push(self.shared_item(key, entry, locked));
+        }
+        for problem in self.unlisted_problems(key) {
+            rows = rows.push(self.small(problem, c.warning));
         }
         let adding = list.form.as_ref().filter(|form| form.entry.is_none());
         if entries.is_empty() && adding.is_none() && list.beside(key).is_empty() {
@@ -166,7 +171,7 @@ impl Samar {
                 .layers_for(&Scope::Global)
                 .is_some_and(|layers| samar_core::settings::lookup(&layers.vault, key).is_some());
         if vault_has {
-            line = line.push(self.small("Otevřený vault má vlastní seznam".to_owned(), c.accent));
+            line = line.push(self.small("Otevřený vault má vlastní seznam".to_owned(), c.muted));
         }
         line.wrap().into()
     }
@@ -393,7 +398,7 @@ impl Samar {
         ))
     }
 
-    /// Vysvětlení u oprávnění zapsaných ve vaultu, kde neplatí, s odkazem do společného nastavení.
+    /// Poznámka u oprávnění zapsaných ve vaultu, kde neplatí, s odkazem do společného nastavení.
     fn shared_link<'a>(
         &'a self,
         key: &'static str,
@@ -401,19 +406,38 @@ impl Samar {
         index: usize,
         locked: bool,
     ) -> Option<Element<'a, Message>> {
-        if locked || !self.asks_in_vault(key, entry) {
+        if !self.asks_in_vault(key, entry) {
             return None;
         }
         let Place::Name(name) = &entry.place else {
             return None;
         };
-        Some(self.stop_link(
-            stop_id("shared", format!("{key}-{index}")),
-            SHARED_RIGHTS,
+        let link = (!locked)
+            .then(|| self.open_shared(stop_id("shared", format!("{key}-{index}")), key, name));
+        Some(
+            row![self.small(VAULT_RIGHTS.to_owned(), self.theme.colors.muted)]
+                .push(link)
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .wrap()
+                .into(),
+        )
+    }
+
+    /// Odkaz, který přepne na společné nastavení a rozbalí v něm rozšíření `name`.
+    fn open_shared<'a>(
+        &'a self,
+        id: iced::widget::Id,
+        key: &'static str,
+        name: &str,
+    ) -> Element<'a, Message> {
+        self.stop_link(
+            id,
+            OPEN_SHARED,
             true,
-            msg(key, ListMessage::ShowShared(name.clone())),
+            msg(key, ListMessage::ShowShared(name.to_owned())),
             format!("Přepnout „Platí pro“ na Všechny vaulty a otevřít tam {name}"),
-        ))
+        )
     }
 
     /// Odkaz dotazu na schválení, který ukáže otisky celé.
@@ -472,18 +496,29 @@ impl Samar {
                     "Schválit soubor rozšíření ze složky .samar/extensions. Nejdřív ukáže, co tím začne platit".to_owned(),
                 )
             });
-            let note = match field.key {
-                "enabled" if self.off_for_all(block, form) => Some(OFF_FOR_ALL.to_owned()),
-                TITLE => self.form_file(block, form),
+            let off = field.key == "enabled" && self.off_for_all(block, form);
+            let problem = (field.key == TITLE)
+                .then(|| self.form_problem(block, form))
+                .flatten();
+            let note = match (problem, field.key) {
+                (Some(problem), _) => Some(self.small(problem, c.warning)),
+                (None, "enabled") if off => Some(self.small(OFF_FOR_ALL.to_owned(), c.muted)),
+                (None, TITLE) => self
+                    .form_file(block, form)
+                    .map(|file| self.small(file, c.muted)),
                 _ => None,
             };
-            let note = note.map(|note| self.small(note, c.muted));
+            let shared = off.then(|| {
+                let name = form.values.get(TITLE).map_or("", |name| name.trim());
+                self.open_shared(stop_id("shared-on", block), block, name)
+            });
             let replaced = (key_is_symbol(block, field) && error.is_none())
                 .then(|| replaced_status(form.values.get(field.key).map_or("", String::as_str)))
                 .flatten()
                 .map(|name| self.small(format!("Přebíjí vestavěný stav {name}."), c.muted));
             let right = column![control]
                 .push(note)
+                .push(shared)
                 .push(fill)
                 .push(error)
                 .push(replaced)

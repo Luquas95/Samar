@@ -4270,7 +4270,12 @@ fn resetting_a_list_asks_and_enter_cancels() {
 #[test]
 fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
     use super::focus_ring::{prompt_stop_id, stop_id};
-    let dir = vault_dir(&[("a.md", "x"), (".samar/extensions/slova.wasm", "soubor")]);
+    use super::settings::Scope;
+    let dir = vault_dir(&[("a.md", "x")]);
+    let folder = dir.path().join(".samar/extensions");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("slova.wasm");
+    fs::write(&file, super::extensions::example()).unwrap();
     let global = dir.path().join("global.toml");
     let shared = "[extensions.slova]\nread = true\nnetwork = true\n";
     fs::write(&global, shared).unwrap();
@@ -4311,7 +4316,7 @@ fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
     assert!(shows(&app, "Soubor rozšíření slova je schválený."));
 
     // Sbalená karta řekne, že něco čeká, rozbalená to ukáže u položky a odmítnutí jen jednou.
-    fs::write(dir.path().join(".samar/extensions/slova.wasm"), "jiný").unwrap();
+    fs::write(&file, super::extensions::example_with("jiný")).unwrap();
     let _ = app.update(Message::FocusGained);
     let waits = "1 rozšíření čeká na schválení";
     assert!(!shows(&app, waits));
@@ -4341,6 +4346,62 @@ fn approving_an_extension_asks_and_is_operated_by_the_keyboard() {
         None
     });
     assert_eq!(*count.lock().unwrap(), 1);
+    drop(ui);
+
+    // Poškozený soubor nejde schválit z hlavičky ani od pole Otisk a na schválení nečeká.
+    fs::write(&file, "text").unwrap();
+    let _ = app.update(Message::FocusGained);
+    assert!(shows(&app, "slova – poškozený soubor, rozšíření neběží"));
+    let toggle = Message::Settings(SettingsMessage::List("extensions", ListMessage::Toggle(0)));
+    let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Global)));
+    let _ = app.update(toggle);
+    assert!(shows(
+        &app,
+        "Soubor slova.wasm je poškozený nebo to není rozšíření."
+    ));
+    for label in ["Schválit novou verzi", "Schválit soubor"] {
+        assert!(!shows(&app, label), "{label}");
+    }
+    let _ = app.update(Message::Settings(SettingsMessage::Expand(
+        super::modules::EXTENSIONS,
+    )));
+    assert!(!shows(&app, waits));
+    assert!(shows(&app, "1 soubor rozšíření nejde spustit"));
+}
+
+#[test]
+fn the_vault_page_links_to_the_shared_extension() {
+    use super::settings::Scope;
+    let config = "[extensions.slova]\nwrite = true\n";
+    let dir = vault_dir(&[("a.md", "x"), (".samar/config.toml", config)]);
+    let global = dir.path().join("global.toml");
+    fs::write(&global, "[extensions.slova]\nenabled = false\n").unwrap();
+    let mut app = app();
+    app.global_config = Some(global);
+    let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+    let _ = app.update(Message::OpenSettings);
+    let mut live = Live::new();
+    let goto = Message::Settings(SettingsMessage::Goto("extensions"));
+    let toggle = Message::Settings(SettingsMessage::List("extensions", ListMessage::Toggle(0)));
+    // Odkaz pod hlavičkou i pod zamčeným přepínačem vede na stejné místo.
+    for id in [
+        super::focus_ring::stop_id("shared", "extensions-0"),
+        super::focus_ring::stop_id("shared-on", "extensions"),
+    ] {
+        let _ = app.update(Message::Settings(SettingsMessage::Scope(Scope::Vault)));
+        live.send(&mut app, goto.clone());
+        assert!(shows(&app, "Oprávnění zapsaná ve vaultu se nepoužijí."));
+        live.send(&mut app, toggle.clone());
+        live.tab_to(&mut app, &id);
+        live.named(&mut app, Named::Enter);
+        assert_eq!(app.settings.as_ref().unwrap().scope, Scope::Global);
+        assert!(shows(&app, "slova – vypnuté, po zapnutí: bez oprávnění"));
+        assert!(shows(&app, "Změny se ukládají samy."));
+        live.send(
+            &mut app,
+            Message::Settings(SettingsMessage::List("extensions", ListMessage::Done)),
+        );
+    }
 }
 
 /// Zapne modul a otevře v Nastavení místo s volbou `key`.

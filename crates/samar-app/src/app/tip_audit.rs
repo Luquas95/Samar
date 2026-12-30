@@ -331,11 +331,13 @@ fn every_list_form_has_tips() {
         [[templates.rule]]\nfolder = \"A\"\ntemplate = \"T\"\n\
         [[toolbar.item]]\nlabel = \"a\"\ninsert = \"x\"\n[[toolbar.item]]\nlabel = \"b\"\nopen = \"a\"\n\
         [extensions.a]\nread = true\n";
-    let dir = vault_dir(&[
-        ("a.md", "A"),
-        (".samar/config.toml", config),
-        (".samar/extensions/a.wasm", "x"),
-    ]);
+    let dir = vault_dir(&[("a.md", "A"), (".samar/config.toml", config)]);
+    let folder = dir.path().join(".samar/extensions");
+    std::fs::create_dir_all(&folder).expect("složka");
+    std::fs::write(folder.join("a.wasm"), super::extensions::example()).expect("zápis");
+    // Poškozený soubor s položkou i bez ní.
+    std::fs::write(folder.join("b.wasm"), "x").expect("zápis");
+    std::fs::write(folder.join("c.wasm"), "x").expect("zápis");
     let shared = dir.path().join("global.toml");
     std::fs::write(&shared, format!("{config}[extensions.b]\nread = true\n")).expect("zápis");
     let mut app = app();
