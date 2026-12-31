@@ -1288,7 +1288,10 @@ impl Samar {
                     }
                 } else {
                     // Čekající mazání je výzva, ne běžný stav.
-                    self.long_text(state.full, if state.asks { c.warning } else { c.muted })
+                    self.long_text(
+                        crate::app::sync::sentence_end(state.full),
+                        if state.asks { c.warning } else { c.muted },
+                    )
                 });
                 // Chyba běhu čekající mazání neschová: zůstává vedle ní.
                 if silent {

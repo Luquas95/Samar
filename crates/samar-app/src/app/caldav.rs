@@ -244,6 +244,9 @@ pub(crate) struct CalDavState {
     /// Mazání, která čekala na potvrzení, než poslední běh selhal: chyba běhu čekající dotaz
     /// neschová.
     held: Vec<HeldDelete>,
+    /// Co o minulých bězích říká stavový soubor vaultu (čas posledního běhu, počet čekajících
+    /// mazání). Platí, dokud v tomto spuštění aplikace žádný běh neskončil.
+    earlier: Option<(String, usize)>,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
     /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
@@ -262,6 +265,22 @@ pub(crate) struct CalDavState {
     save: Option<SaveRun>,
     pub(super) consent: Option<Consent>,
     disconnects: Vec<Disconnect>,
+}
+
+/// Čekající změny jen ruší úkoly v poznámkách a v kalendáři nic nemažou.
+fn only_cancels(held: &[HeldDelete]) -> bool {
+    !held.is_empty() && held.iter().all(|held| held.local)
+}
+
+/// „N smazání čeká na potvrzení“; když se nic nemaže a úkoly se jen označí jako zrušené,
+/// „N zrušení…“, stejně jako se jmenuje dotaz.
+fn waiting_tasks(held: &[HeldDelete]) -> String {
+    let text = waiting_deletes(held.len());
+    if only_cancels(held) {
+        text.replace("smazání", "zrušení")
+    } else {
+        text
+    }
 }
 
 /// Dotaz, který má běh uživateli položit.
@@ -401,7 +420,7 @@ fn plan_lines(report: &Report) -> Vec<String> {
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
-    .map(|(count, what)| format!("{what}: {}", tasks(count)))
+    .map(|(count, what)| format!("{what}: {}.", tasks(count)))
     .collect();
     if !report.conflicts.is_empty() {
         lines.push(format!(
@@ -412,7 +431,7 @@ fn plan_lines(report: &Report) -> Vec<String> {
     }
     if !report.held_deletes.is_empty() {
         lines.push(format!(
-            "Na potvrzení čeká smazání: {}",
+            "Na potvrzení čeká smazání: {}.",
             tasks(report.held_deletes.len())
         ));
         lines.extend(named_deletes(&report.held_deletes));
@@ -501,7 +520,7 @@ fn delete_lines(held: &[HeldDelete]) -> Vec<String> {
     let (first, last) = match Side::of(held) {
         Side::Notes => (
             format!(
-                "Synchronizace by najednou označila jako zrušené {}. Z poznámek nic nezmizí.",
+                "Synchronizace by najednou označila jako zrušené {}. Z\u{a0}poznámek nic nezmizí.",
                 tasks(held.len())
             ),
             "Častěji je to chyba (vyprázdněný kalendář) než záměr. Potvrď to jen tehdy, když jsi \
@@ -647,7 +666,7 @@ fn summary(report: &Report) -> String {
         parts.push("beze změn".to_owned());
     }
     if !report.held_deletes.is_empty() {
-        parts.push(waiting_deletes(report.held_deletes.len()));
+        parts.push(waiting_tasks(&report.held_deletes));
     }
     if !report.errors.is_empty() {
         parts.push(format!("nepovedlo se: {}", report.errors.len()));
@@ -1025,6 +1044,11 @@ impl Samar {
             self.caldav_start(true);
             return Task::none();
         }
+        // Po spuštění aplikace se ví jen počet: které úkoly to jsou, zjistí běh a zeptá se.
+        if self.caldav_held_earlier() > 0 {
+            self.caldav_start(true);
+            return Task::none();
+        }
         match delete_question(self.caldav_held()) {
             Some(asked) => {
                 self.caldav_show(asked);
@@ -1079,6 +1103,15 @@ impl Samar {
         }
         if self.caldav.interval != interval {
             self.caldav.next = None;
+        }
+        if (other_vault || self.caldav.url != url) && self.caldav.last.is_none() {
+            self.caldav.earlier = match (&root, &url) {
+                (Some(root), Some(_)) => engine::earlier(root).and_then(|(at, held)| {
+                    let at = crate::clock::local(jiff::Timestamp::try_from(at).ok()?);
+                    Some((at.strftime("%-d. %-m. v %H:%M").to_string(), held))
+                }),
+                _ => None,
+            };
         }
         self.caldav.root = root;
         self.caldav.url = url;
@@ -1142,7 +1175,13 @@ impl Samar {
                 let held = report.held_deletes.len();
                 Some(Status {
                     label: if held > 0 {
-                        format!("Úkoly: {}", waiting_deletes(held))
+                        format!("Úkoly: {}", waiting_tasks(&report.held_deletes))
+                    } else if report.errors.is_empty() && !report.conflicts.is_empty() {
+                        // Krátce, aby se vešel i do úzkého okna; zbytek souhrnu je v bublině.
+                        format!(
+                            "Úkoly {at}: {}",
+                            plural(report.conflicts.len(), "konflikt", "konflikty", "konfliktů")
+                        )
                     } else if report.errors.is_empty() {
                         full.lines().next().unwrap_or_default().to_owned()
                     } else {
@@ -1162,6 +1201,7 @@ impl Samar {
                     .filter(|detail| !detail.is_empty()),
                     bad: !report.errors.is_empty(),
                     asks: held > 0,
+                    stays: !report.conflicts.is_empty(),
                 })
             }
             Some((at, Err(error))) => {
@@ -1170,7 +1210,7 @@ impl Samar {
                 let held = self.caldav_held().len();
                 Some(Status {
                     label: if held > 0 {
-                        format!("Úkoly: nepovedlo se, {}", waiting_deletes(held))
+                        format!("Úkoly: nepovedlo se, {}", waiting_tasks(self.caldav_held()))
                     } else {
                         "Úkoly: nepovedlo se".to_owned()
                     },
@@ -1178,9 +1218,52 @@ impl Samar {
                     detail,
                     bad: true,
                     asks: held > 0,
+                    stays: false,
                 })
             }
-            None => None,
+            // Po spuštění aplikace: mazání, které čekalo minule, čeká dál a je to vidět.
+            None => match &self.caldav.earlier {
+                Some((at, held)) if *held > 0 => Some(Status {
+                    asks: true,
+                    full: format!("Poslední synchronizace {at}: {}.", waiting_deletes(*held)),
+                    ..Status::plain(&format!("Úkoly: {}", waiting_deletes(*held)))
+                }),
+                _ => None,
+            },
+        }
+    }
+
+    /// Kdy se úkoly synchronizovaly naposledy, podle stavového souboru (dokud v tomto spuštění
+    /// žádný běh neskončil).
+    pub(super) fn caldav_earlier(&self) -> Option<&str> {
+        match (&self.caldav.last, &self.caldav.earlier) {
+            (None, Some((at, _))) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// Věta o čekajícím mazání pro kartu vaultu.
+    pub(super) fn caldav_waiting_text(&self) -> String {
+        match self.caldav_held() {
+            [] => waiting_deletes(self.caldav_held_earlier()),
+            held => waiting_tasks(held),
+        }
+    }
+
+    /// Odkaz, který čekající dotaz otevře: jmenuje se podle toho, co dotaz udělá.
+    pub(super) fn caldav_ask_label(&self) -> &'static str {
+        if only_cancels(self.caldav_held()) {
+            "Potvrdit zrušení…"
+        } else {
+            "Potvrdit mazání…"
+        }
+    }
+
+    /// Kolik mazání čeká podle stavového souboru, když o nich tohle spuštění ještě neví.
+    fn caldav_held_earlier(&self) -> usize {
+        match (&self.caldav.last, &self.caldav.earlier) {
+            (None, Some((_, held))) if self.caldav.held.is_empty() => *held,
+            _ => 0,
         }
     }
 
@@ -1248,7 +1331,7 @@ impl Samar {
         if self.caldav.plan_waiting || self.caldav_running() || !self.module_on(modules::CALDAV) {
             return 0;
         }
-        self.caldav_held().len()
+        self.caldav_held().len().max(self.caldav_held_earlier())
     }
 
     /// Co se při posledním běhu nepovedlo (pro kartu vaultu).
@@ -1962,9 +2045,9 @@ mod tests {
         assert_eq!(
             asked.lines,
             [
-                "Nahraje se do kalendáře: 3 úkoly",
-                "Přibude v poznámkách: 2 úkoly",
-                "Změní se v poznámkách: 1 úkol",
+                "Nahraje se do kalendáře: 3 úkoly.",
+                "Přibude v poznámkách: 2 úkoly.",
+                "Změní se v poznámkách: 1 úkol.",
             ]
         );
         let nothing = question(true, true, &Report::default()).unwrap();
@@ -2021,7 +2104,7 @@ mod tests {
         assert_eq!(Side::Notes.confirm().0, "Označit jako zrušené");
         assert_eq!(
             notes.lines[0],
-            "Synchronizace by najednou označila jako zrušené 1 úkol. Z poznámek nic nezmizí."
+            "Synchronizace by najednou označila jako zrušené 1 úkol. Z\u{a0}poznámek nic nezmizí."
         );
         assert!(
             !notes.lines.iter().any(|line| line.contains("zmizet")),
@@ -2193,16 +2276,38 @@ mod tests {
             added_local: 15,
             changed_local: 16,
             cancelled_local: 17,
-            conflicts: vec![conflict("Úkol", true); 18],
             ..Report::default()
         };
-        app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+        app.caldav.last = Some(("10:00".to_owned(), Ok(report.clone())));
         let (shown, state) = label(&app);
         assert!(
             shown.ends_with('…') && state.full.chars().count() > 60,
             "{shown}"
         );
-        assert!(!state.bad && !state.asks);
+        assert!(!state.bad && !state.asks && !state.stays);
+        // Konflikt je krátký údaj, který ve stavovém řádku zůstává; celý souhrn je v bublině.
+        let report = Report {
+            conflicts: vec![conflict("Úkol", true); 18],
+            ..report
+        };
+        app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
+        let (shown, state) = label(&app);
+        assert_eq!(shown, "Úkoly 10:00: 18 konfliktů");
+        assert!(state.stays && !state.bad && !state.asks);
+        assert!(state.full.contains("12 nahráno"), "{}", state.full);
+        // Po spuštění aplikace je čekající mazání ze stavového souboru vidět, dokud neskončí běh.
+        app.caldav.last = None;
+        app.caldav.earlier = Some(("1. 1. v 10:00".to_owned(), 2));
+        let (shown, state) = label(&app);
+        assert_eq!(shown, "Úkoly: 2 smazání čekají na potvrzení");
+        assert!(
+            state.asks
+                && state
+                    .full
+                    .starts_with("Poslední synchronizace 1. 1. v 10:00")
+        );
+        assert_eq!(app.caldav_deletes_waiting(), 2);
+        assert_eq!(app.caldav_earlier(), Some("1. 1. v 10:00"));
         // Čekající mazání je krátká výzva, na kterou jde kliknout.
         let report = Report {
             held_deletes: vec![

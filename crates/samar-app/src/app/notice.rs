@@ -317,7 +317,7 @@ impl Samar {
         let colors = &self.theme.colors;
         let color = style::color(if state.bad {
             colors.error
-        } else if state.asks {
+        } else if state.asks || state.stays {
             colors.warning
         } else {
             colors.muted
@@ -329,7 +329,7 @@ impl Samar {
             .size(self.theme.font.size)
             .color(color)
             .wrapping(text::Wrapping::None);
-        if !(state.bad || state.asks) {
+        if !(state.bad || state.asks || state.stays) {
             // Běžný stav je jen údaj; podrobnosti (co se při konfliktu zahodilo) jsou v bublině.
             let element: Element<'_, Message> = match state.detail {
                 Some(detail) => self.with_bubble(label, format!("{}\n{detail}", state.full), None),

@@ -21,7 +21,6 @@ use crate::app::caldav::{
 use crate::app::focus_ring::stop_id;
 use crate::app::settings::{After, ScrollTarget, SettingsMessage, VAULTS, field_id, focus_id};
 use crate::app::settings_view::{NumberField, step_of};
-use crate::app::sync::waiting_deletes;
 use crate::app::sync_connections::{FormError, FormField, SaveError};
 use crate::app::{Message, Prompt, Samar, modules};
 use crate::{secrets, style};
@@ -374,7 +373,7 @@ impl Samar {
                 info = info.push(self.small(automatic, c.muted));
                 if card.open {
                     let held = self.caldav_deletes_waiting();
-                    let waiting = waiting_deletes(held);
+                    let waiting = self.caldav_waiting_text();
                     match self.caldav_state() {
                         Some(state) if state.bad => {
                             // Chyba běhu čekající mazání neschová: zůstává vedle ní.
@@ -394,11 +393,15 @@ impl Samar {
                         // Čekající mazání je výzva, ne běžný stav.
                         Some(state) => {
                             let color = if held > 0 { c.warning } else { c.muted };
-                            info = info.push(self.long_text(state.full, color));
+                            let full = crate::app::sync::sentence_end(state.full);
+                            info = info.push(self.long_text(full, color));
                         }
                         None => {
-                            info = info
-                                .push(self.small("Zatím nesynchronizováno.".to_owned(), c.muted));
+                            let text = match self.caldav_earlier() {
+                                Some(at) => format!("Poslední synchronizace {at}."),
+                                None => "Zatím nesynchronizováno.".to_owned(),
+                            };
+                            info = info.push(self.small(text, c.muted));
                         }
                     }
                     // Mazání, které čeká na potvrzení: automatický běh se sám neptá. Plán první
@@ -407,7 +410,7 @@ impl Samar {
                         info = info.push(
                             self.stop_link(
                                 vault_stop("calendar-ask", &card.path),
-                                "Potvrdit mazání…",
+                                self.caldav_ask_label(),
                                 true,
                                 Message::CalDavAsk,
                                 "Ukázat, které úkoly by synchronizace smazala nebo zrušila, a \

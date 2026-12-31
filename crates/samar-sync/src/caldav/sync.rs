@@ -203,6 +203,15 @@ fn load(root: &Path, remote: &str) -> State {
     }
 }
 
+/// Co o minulých bězích říká stavový soubor vaultu: kdy se naposledy zapsal a kolik mazání
+/// v něm čeká na potvrzení. `None` = vault se ještě nesynchronizoval.
+pub fn earlier(root: &Path) -> Option<(std::time::SystemTime, usize)> {
+    let path = root.join(STATE_FILE);
+    let at = fs::metadata(&path).ok()?.modified().ok()?;
+    let state: State = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    Some((at, state.held.len()))
+}
+
 fn save(root: &Path, state: &State) -> Result<(), String> {
     let data = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
     write_atomic(&root.join(STATE_FILE), &data)
@@ -301,8 +310,10 @@ fn open(item: &Item) -> bool {
 }
 
 /// Najde k vazbám úkoly v poznámkách: nejdřív beze změny, pak se stejným názvem, pak
-/// přesunuté do jiné poznámky a nakonec upravený řádek ve stejné poznámce.
-fn match_links(links: &[Link], locals: &mut [Local]) -> Vec<Option<usize>> {
+/// přesunuté do jiné poznámky a nakonec přejmenovaný řádek ve stejné poznámce (stejný termín).
+/// Vazba, jejíž smazání čeká na potvrzení (`held`), se neodhaduje: nový úkol v poznámce by
+/// jinak položku ve službě přepsal bez souhlasu.
+fn match_links(links: &[Link], locals: &mut [Local], held: &[String]) -> Vec<Option<usize>> {
     let mut found: Vec<Option<usize>> = vec![None; links.len()];
     type Rule = fn(&Link, &Local) -> bool;
     let rules: [Rule; 5] = [
@@ -310,11 +321,16 @@ fn match_links(links: &[Link], locals: &mut [Local]) -> Vec<Option<usize>> {
         |link, local| local.file == link.file && local.item.summary == link.base.summary,
         |link, local| local.item == link.base,
         |link, local| local.item.summary == link.base.summary && open(&local.item),
-        |link, local| local.file == link.file && open(&local.item) && local.item.due.is_some(),
+        |link, local| {
+            local.file == link.file
+                && open(&local.item)
+                && local.item.due.is_some()
+                && local.item.due == link.base.due
+        },
     ];
     for (pass, rule) in rules.iter().enumerate() {
         for (n, link) in links.iter().enumerate() {
-            if found[n].is_some() {
+            if found[n].is_some() || (pass == 4 && held.contains(&link.href)) {
                 continue;
             }
             let best = locals
@@ -613,7 +629,7 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
             "{path}: nejde přečíst, úkoly z ní se tentokrát nesynchronizují."
         ));
     }
-    let matched = match_links(&state.links, &mut scanned.tasks);
+    let matched = match_links(&state.links, &mut scanned.tasks, &state.held);
     let locals = scanned.tasks.clone();
 
     // 2. Změny na serveru. Stahují se položky se změněným `ETag`, neznámé a ty, které se budou
@@ -1702,6 +1718,69 @@ mod tests {
         assert_eq!(vault.read("Plan.md").matches("- [-] ").count(), 5);
         assert!(vault.sync(&calendar).is_quiet());
         assert_eq!(calendar.hrefs().len(), 1);
+    }
+
+    #[test]
+    fn the_state_file_tells_when_the_vault_last_ran_and_what_waits() {
+        let lines: String = (1..=6)
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        assert_eq!(earlier(vault.dir.path()), None);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        assert_eq!(earlier(vault.dir.path()).map(|(_, held)| held), Some(0));
+        vault.write("Plan.md", "- [ ] \u{da}kol 6 📅 2027-01-06\n");
+        vault.sync(&calendar);
+        assert_eq!(earlier(vault.dir.path()).map(|(_, held)| held), Some(5));
+    }
+
+    #[test]
+    fn a_new_task_never_takes_over_an_item_whose_deletion_waits() {
+        let lines: String = (1..=6)
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        let before = calendar.hrefs();
+        vault.write("Plan.md", "- [ ] \u{da}kol 6 📅 2027-01-06\n");
+        assert_eq!(vault.sync(&calendar).held_deletes.len(), 5);
+        // Nový úkol, i se stejným termínem jako jeden z čekajících, je nová položka.
+        vault.write(
+            "Plan.md",
+            "- [ ] \u{da}kol 6 📅 2027-01-06\n- [ ] Um\u{fd}t auto 📅 2027-01-01\n",
+        );
+        let report = vault.sync(&calendar);
+        assert_eq!(
+            (report.held_deletes.len(), report.deleted_remote),
+            (5, 0),
+            "{report:?}"
+        );
+        let after = calendar.hrefs();
+        assert_eq!(after.len(), 7);
+        assert!(before.iter().all(|href| after.contains(href)));
+
+        // Bez čekání: přejmenovaný řádek se stejným termínem drží svou položku, úkol s jiným
+        // názvem i termínem je nový a starý se smaže.
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        let before = calendar.hrefs();
+        vault.write(
+            "Plan.md",
+            &lines.replace("\u{da}kol 1 ", "Jin\u{fd} n\u{e1}zev "),
+        );
+        vault.sync(&calendar);
+        assert_eq!(calendar.hrefs(), before);
+        vault.write(
+            "Plan.md",
+            &lines.replace("\u{da}kol 2 📅 2027-01-02", "Nov\u{fd} 📅 2027-03-03"),
+        );
+        let report = vault.sync(&calendar);
+        assert_eq!(report.deleted_remote, 1, "{report:?}");
+        assert_eq!(calendar.hrefs().len(), 6);
+        assert_ne!(calendar.hrefs(), before);
     }
 
     #[test]

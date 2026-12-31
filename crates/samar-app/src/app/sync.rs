@@ -87,6 +87,8 @@ pub(crate) struct Status {
     pub bad: bool,
     /// Na potvrzení čeká plán nebo mazání: kliknutí otevře dotaz.
     pub asks: bool,
+    /// Běh něco zahodil (konflikt): stav ve stavovém řádku zůstane i v úzkém okně.
+    pub stays: bool,
 }
 
 impl Status {
@@ -97,6 +99,7 @@ impl Status {
             detail: None,
             bad: false,
             asks: false,
+            stays: false,
         }
     }
 
@@ -117,6 +120,15 @@ impl Status {
             Some(detail) => format!("{}{stop} {action}\n{detail}", self.full),
             None => format!("{}{stop} {action}", self.full),
         }
+    }
+}
+
+/// Stav jako věta na kartu vaultu: s tečkou na konci (ve stavovém řádku je bez ní).
+pub(super) fn sentence_end(text: String) -> String {
+    if text.ends_with(['.', '!', '?', '…', ':']) {
+        text
+    } else {
+        format!("{text}.")
     }
 }
 
@@ -465,6 +477,7 @@ impl Samar {
                     detail: (!report.errors.is_empty()).then(|| report.errors.join("\n")),
                     bad: !report.errors.is_empty(),
                     asks: held > 0,
+                    stays: false,
                 })
             }
             Some((at, Err(error))) => {
@@ -486,6 +499,7 @@ impl Samar {
                     detail,
                     bad: true,
                     asks: held > 0,
+                    stays: false,
                 })
             }
             None => None,
