@@ -30,6 +30,13 @@ pub(crate) const CANCEL: PromptButton<'static> = (
     Message::PromptCancel,
 );
 
+/// Bezpečné tlačítko dotazu na čekající mazání při synchronizaci: neruší nic, jen odkládá.
+const LATER: PromptButton<'static> = (
+    "Teď ne",
+    "Zavřít dotaz; nic se nezmění a dotaz zůstane ve stavovém řádku (Esc)",
+    Message::PromptCancel,
+);
+
 /// Cesta pro zobrazení: domovská složka jako `~`.
 pub(crate) fn tilde(path: &std::path::Path) -> String {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
@@ -561,10 +568,7 @@ impl Samar {
                     "Potvrdit mazání při synchronizaci"
                 };
                 body = body.push(self.label(title, colors.fg));
-                for line in lines {
-                    let color = if *first { colors.muted } else { colors.warning };
-                    body = body.push(self.label(line.clone(), color));
-                }
+                body = self.sync_question_lines(body, *first, lines);
                 let confirm = if deletes.is_empty() {
                     ("Synchronizovat", "Provést synchronizaci podle plánu")
                 } else {
@@ -574,7 +578,31 @@ impl Samar {
                     )
                 };
                 let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
-                body = body.push(self.confirm_buttons(confirm, !deletes.is_empty()));
+                body = body.push(self.sync_question_buttons(confirm, *first, !deletes.is_empty()));
+            }
+            Prompt::ConfirmTasks {
+                first,
+                lines,
+                deletes,
+                side,
+            } => {
+                let title = if *first {
+                    "Plán první synchronizace úkolů s tímto kalendářem"
+                } else {
+                    side.title()
+                };
+                body = body.push(self.label(title, colors.fg));
+                body = self.sync_question_lines(body, *first, lines);
+                let confirm = if deletes.is_empty() {
+                    (
+                        "Synchronizovat úkoly",
+                        "Provést synchronizaci úkolů podle plánu",
+                    )
+                } else {
+                    side.confirm()
+                };
+                let confirm = (confirm.0, confirm.1, Message::PromptSubmit);
+                body = body.push(self.sync_question_buttons(confirm, *first, !deletes.is_empty()));
             }
             Prompt::ConfirmTrash { path, unlisted } => {
                 if self.deletes_directly() {
@@ -822,12 +850,17 @@ impl Samar {
                     ),
                 ]));
             }
-            Prompt::ConfirmForgetVault { .. } | Prompt::ConfirmDisconnect { .. } => {
+            Prompt::ConfirmForgetVault { .. }
+            | Prompt::ConfirmDisconnect { .. }
+            | Prompt::ConfirmDisconnectCalendar { .. } => {
                 if let Some((question, detail, confirm)) = Self::vault_question(prompt) {
                     body = body.push(self.label(question, colors.fg));
                     body = body.push(self.label(detail, colors.muted));
                     // Odpojení maže uložené heslo, odebrání ze seznamu nic.
-                    let deletes = matches!(prompt, Prompt::ConfirmDisconnect { .. });
+                    let deletes = matches!(
+                        prompt,
+                        Prompt::ConfirmDisconnect { .. } | Prompt::ConfirmDisconnectCalendar { .. }
+                    );
                     body = body.push(
                         self.confirm_buttons((confirm, detail, Message::PromptSubmit), deletes),
                     );
@@ -909,6 +942,41 @@ impl Samar {
             self.button_row([confirm, CANCEL], deletes.then_some(0))
         } else {
             self.button_row([CANCEL, confirm], deletes.then_some(1))
+        }
+    }
+
+    /// Řádky dotazu synchronizace: plán tlumeně; u čekajícího mazání výstražně jen první věta
+    /// (co hrozí), výčet a vysvětlení běžnou barvou.
+    fn sync_question_lines<'a>(
+        &'a self,
+        mut body: iced::widget::Column<'a, Message>,
+        first: bool,
+        lines: &[String],
+    ) -> iced::widget::Column<'a, Message> {
+        let colors = &self.theme.colors;
+        for (index, line) in lines.iter().enumerate() {
+            let color = match (first, index) {
+                (true, _) => colors.muted,
+                (false, 0) => colors.warning,
+                (false, _) => colors.fg,
+            };
+            body = body.push(self.label(line.clone(), color));
+        }
+        body
+    }
+
+    /// Tlačítka dotazu synchronizace. Dotaz na čekající mazání se neruší, jen odkládá: bezpečné
+    /// tlačítko je „Teď ne“ a Enter patří jemu.
+    fn sync_question_buttons<'a>(
+        &'a self,
+        confirm: PromptButton<'a>,
+        first: bool,
+        deletes: bool,
+    ) -> Element<'a, Message> {
+        if first || !deletes {
+            self.confirm_buttons(confirm, deletes)
+        } else {
+            self.button_row([LATER, confirm], Some(1))
         }
     }
 
@@ -1516,12 +1584,13 @@ impl Samar {
             )),
         }
 
-        if let Some((label, bad)) = self.sync_status() {
-            items.push(if bad {
-                StatusItem::message(label, style::color(colors.error))
-            } else {
-                part(label, style::color(colors.muted), Some(Yields::Sync))
-            });
+        // Stav synchronizace je vždy na jeden řádek s krátkým textem; chyba a podrobnosti jsou
+        // v bublině.
+        if let Some(state) = self.sync_state() {
+            items.push(self.sync_part(state, Message::SyncAsk));
+        }
+        if let Some(state) = self.caldav_state() {
+            items.push(self.sync_part(state, Message::CalDavAsk));
         }
         items.extend(self.time_status());
         items.extend(self.notice_items());

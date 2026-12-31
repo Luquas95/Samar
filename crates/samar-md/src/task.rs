@@ -4,13 +4,17 @@ use std::ops::Range;
 
 mod edit;
 mod recurrence;
+mod rrule;
 mod status;
 mod toggle;
 
 #[cfg(test)]
 mod tests;
 
-pub use edit::{TaskFields, edit_task_line, move_task_to_heading, priority_emoji, retag_task_line};
+pub use edit::{
+    TaskFields, edit_task_line, move_task_to_heading, plain_task_text, priority_emoji,
+    retag_task_line,
+};
 pub use recurrence::{MonthDay, Recurrence, Unit};
 pub use status::{StatusKind, TaskStatus, TaskStatuses};
 pub use toggle::{NewInstance, ToggleOptions, set_task_status, task_status_at, toggle_task};

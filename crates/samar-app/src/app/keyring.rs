@@ -253,6 +253,7 @@ impl Samar {
     /// Zapisuje se do klíčenky (nebo z ní maže) něco, co by zavření aplikace přerušilo?
     pub(super) fn keyring_writing(&self) -> bool {
         self.sync_saving()
+            || self.caldav_keyring_writing()
             || !self.keyring.options.is_empty()
             || !self.keyring.disconnects.is_empty()
     }

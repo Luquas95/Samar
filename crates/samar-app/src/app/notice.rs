@@ -72,6 +72,15 @@ pub(crate) enum StatusItem<'a> {
         /// Má před sebou křížek, který ji zavře?
         close: bool,
     },
+    /// Stav, který čeká na uživatele (chyba synchronizace, dotaz): odkaz, který zůstává vždy.
+    /// Když se nevejde ani po skrytí tlumených údajů, zkrátí se výpustkou na celá slova.
+    State {
+        label: String,
+        color: Color,
+        /// Text bubliny: celý stav.
+        tip: String,
+        on_press: Message,
+    },
 }
 
 impl<'a> StatusItem<'a> {
@@ -99,9 +108,30 @@ impl<'a> StatusItem<'a> {
     fn yields(&self) -> Option<Yields> {
         match self {
             Self::Fixed { yields, .. } => *yields,
-            Self::Message { .. } => None,
+            Self::Message { .. } | Self::State { .. } => None,
         }
     }
+}
+
+/// Zkrácený text `shown` skončí celým slovem textu `full`, ne uprostřed slova.
+fn whole_words(shown: String, full: &str) -> String {
+    if shown == full {
+        return shown;
+    }
+    let cut = shown.trim_end_matches('…');
+    // Řez právě na hranici slova nechává poslední slovo celé.
+    let at_boundary = full
+        .strip_prefix(cut)
+        .is_some_and(|rest| rest.starts_with(' '));
+    let kept = if at_boundary {
+        cut
+    } else {
+        match cut.rfind(' ') {
+            Some(space) => &cut[..space],
+            None => cut,
+        }
+    };
+    format!("{}…", kept.trim_end().trim_end_matches(','))
 }
 
 /// Rozdělí šířku `room` mezi hlášky, které chtějí `wants`: kratší dostanou celou svou šířku,
@@ -275,6 +305,47 @@ impl Samar {
         items
     }
 
+    /// Stav synchronizace ve stavovém řádku: vždy jeden řádek s krátkým textem; celý text a
+    /// technický důvod jsou v bublině. Běžný stav je tlumený údaj, který hlášce ustoupí. Když
+    /// něco čeká na potvrzení nebo se nepovedlo, zůstává vždy a je to odkaz: `on_press` otevře
+    /// čekající dotaz, jinak Nastavení → Vaulty.
+    pub(crate) fn sync_part(
+        &self,
+        state: super::sync::Status,
+        on_press: Message,
+    ) -> StatusItem<'_> {
+        let colors = &self.theme.colors;
+        let color = style::color(if state.bad {
+            colors.error
+        } else if state.asks || state.stays {
+            colors.warning
+        } else {
+            colors.muted
+        });
+        let short = status_label(&state.label);
+        let whole = short == state.full;
+        let label = text(short.clone())
+            .font(self.ui_font.font)
+            .size(self.theme.font.size)
+            .color(color)
+            .wrapping(text::Wrapping::None);
+        if !(state.bad || state.asks || state.stays) {
+            // Běžný stav je jen údaj; podrobnosti (co se při konfliktu zahodilo) jsou v bublině.
+            let element: Element<'_, Message> = match state.detail {
+                Some(detail) => self.with_bubble(label, format!("{}\n{detail}", state.full), None),
+                None if whole => label.into(),
+                None => self.with_bubble(label, state.full, None),
+            };
+            return StatusItem::fixed(element, short, Some(Yields::Sync));
+        }
+        StatusItem::State {
+            tip: state.tip(),
+            label: short,
+            color,
+            on_press,
+        }
+    }
+
     /// Řádek údajů a hlášek na šířku, kterou dostane. Na úzkém displeji, kde bubliny nejsou, se
     /// hlášky ukážou celé a řádek se zalomí.
     pub(crate) fn status_line<'a>(
@@ -303,14 +374,8 @@ impl Samar {
         width: f32,
     ) -> Vec<(StatusItem<'a>, String)> {
         let (font, size) = (self.ui_font.font, self.theme.font.size);
-        let is_message = |item: &StatusItem<'_>| matches!(item, StatusItem::Message { .. });
-        // Bez hlášky není komu ustupovat ani co měřit.
-        if !items.iter().any(is_message) {
-            return items
-                .into_iter()
-                .map(|item| (item, String::new()))
-                .collect();
-        }
+        // Měří se vždy: i bez hlášky se řádek do úzkého okna nemusí vejít a okraj okna by ořízl
+        // právě stav synchronizace na konci.
         // Pevná šířka položky a šířka textu, který jde zkrátit.
         let mut widths: Vec<(f32, f32)> = items
             .iter()
@@ -326,6 +391,7 @@ impl Samar {
                     };
                     (before, text_width(sentence(text), font, size))
                 }
+                StatusItem::State { label, .. } => (0.0, text_width(label, font, size)),
             })
             .collect();
         let room = |widths: &[(f32, f32)]| {
@@ -354,6 +420,9 @@ impl Samar {
                     StatusItem::Message { text, .. } => {
                         ellipsize(sentence(text), font, size, share)
                     }
+                    StatusItem::State { label, .. } => {
+                        whole_words(ellipsize(label, font, size, share), label)
+                    }
                     StatusItem::Fixed { .. } => String::new(),
                 };
                 (item, shown)
@@ -371,6 +440,24 @@ impl Samar {
         let (message, color, close) = match item {
             StatusItem::Fixed { element, .. } => return element,
             StatusItem::Message { text, color, close } => (text, color, close),
+            StatusItem::State {
+                label,
+                color,
+                tip,
+                on_press,
+            } => {
+                let theme = self.theme.clone();
+                let label = text(shown.unwrap_or(label))
+                    .font(font)
+                    .size(size)
+                    .color(color)
+                    .wrapping(text::Wrapping::None);
+                let link = button(label)
+                    .padding(0)
+                    .on_press(on_press)
+                    .style(move |_, status| style::flat_button(&theme, true, status));
+                return self.with_bubble(link, tip, None);
+            }
         };
         let line: Element<'a, Message> = match shown {
             Some(shown) => {
@@ -420,6 +507,16 @@ pub(super) fn join_messages<'a>(messages: impl IntoIterator<Item = &'a str>) -> 
     joined
 }
 
+/// Nejvýš tolik znaků stavu synchronizace se vejde do stavového řádku vedle ostatních údajů.
+const STATUS_CHARS: usize = 60;
+
+/// Stav synchronizace pro stavový řádek: první řádek textu, zkrácený výpustkou.
+pub(crate) fn status_label(label: &str) -> String {
+    let line = label.lines().next().unwrap_or_default();
+    // Nikdy uprostřed slova: z „1 konflikt“ nesmí zbýt „1 konfli…“.
+    whole_words(shorten(line, STATUS_CHARS), line)
+}
+
 /// Zkrátí text na `max` znaků s výpustkou.
 pub(super) fn shorten(line: &str, max: usize) -> String {
     if line.chars().count() <= max {
@@ -464,6 +561,15 @@ mod tests {
         let short = shorten(&"x".repeat(200), 90);
         assert_eq!(short.chars().count(), 90);
         assert!(short.ends_with('…'));
+        // Stav synchronizace se zkracuje na celá slova, nikdy uprostřed slova.
+        let long = "Úkoly 10:00: 2 konflikty, 12 nahráno, 13 změněno v kalendáři, 14 smazáno \
+                    v kalendáři";
+        let label = status_label(long);
+        assert_eq!(label, "Úkoly 10:00: 2 konflikty, 12 nahráno, 13 změněno v…");
+        assert_eq!(
+            status_label("Sync 10:00: beze změn"),
+            "Sync 10:00: beze změn"
+        );
     }
 
     #[test]
@@ -500,6 +606,7 @@ mod tests {
                         assert_eq!(text, message);
                         shown
                     }
+                    StatusItem::State { .. } => shown,
                 })
                 .collect()
         };
@@ -518,5 +625,81 @@ mod tests {
         assert_eq!(short[0], "Příkazy");
         assert!(short[1].starts_with("Rozšíření slova") && short[1].ends_with('…'));
         assert!(width("Příkazy") + GAP + width(&short[1]) <= least - 60.0);
+    }
+
+    #[test]
+    fn a_sync_state_stays_whole_in_a_narrow_window_even_without_a_message() {
+        let app = crate::app::tests::app();
+        let width = |label: &str| text_width(label, app.ui_font.font, app.theme.font.size);
+        let (files, tasks) = (
+            "Sync: 5 smazání čeká na potvrzení",
+            "Úkoly: 1 smazání čeká na potvrzení",
+        );
+        let state = |label: &str| StatusItem::State {
+            label: label.to_owned(),
+            color: Color::BLACK,
+            tip: String::new(),
+            on_press: Message::SyncAsk,
+        };
+        let items = |both: bool| {
+            let quiet = |label: &'static str, yields| StatusItem::fixed(text(label), label, yields);
+            let mut items = vec![
+                quiet("Příkazy", None),
+                quiet("Index: 3 poznámky", Some(Yields::Index)),
+                quiet("120 slov", Some(Yields::Words)),
+                quiet("Ř 1, Sl 1", Some(Yields::Cursor)),
+                state(files),
+            ];
+            if both {
+                items.push(state(tasks));
+            }
+            items
+        };
+        let fitted = |both: bool, room: f32| -> Vec<String> {
+            app.fitted(items(both), room)
+                .into_iter()
+                .map(|(item, shown)| match item {
+                    StatusItem::Fixed { label, .. } => label,
+                    _ => shown,
+                })
+                .collect()
+        };
+        // Dost místa: všechno.
+        assert_eq!(fitted(false, 2000.0).len(), 5);
+        // Úzké okno bez hlášky: vedlejší údaje zmizí v pořadí důležitosti, stav zůstane celý.
+        let least = width("Příkazy") + GAP + width(files) + 1.0;
+        assert_eq!(
+            fitted(false, least + GAP + width("Ř 1, Sl 1")),
+            ["Příkazy", "Ř 1, Sl 1", files]
+        );
+        assert_eq!(fitted(false, least), ["Příkazy", files]);
+        // Oba stavy vedle sebe se do běžného okna vejdou celé.
+        let both = fitted(true, 900.0);
+        assert_eq!(both[both.len() - 2..], [files, tasks]);
+        // Když nestačí ani skrytí ostatních, stav se zkrátí výpustkou na celá slova.
+        let short = fitted(false, least - 40.0);
+        assert_eq!(short[0], "Příkazy");
+        assert!(short[1].ends_with('…') && short[1].starts_with("Sync: 5"));
+        let kept = short[1].trim_end_matches('…');
+        assert!(
+            files[kept.len()..].starts_with(' '),
+            "řez uprostřed slova: {short:?}"
+        );
+        assert!(width("Příkazy") + GAP + width(&short[1]) <= least - 40.0);
+    }
+
+    #[test]
+    fn a_shortened_state_ends_with_a_whole_word() {
+        let full = "Sync: 5 smazání čeká na potvrzení";
+        assert_eq!(whole_words(full.to_owned(), full), full);
+        assert_eq!(
+            whole_words("Sync: 5 smazání čeká na potv…".to_owned(), full),
+            "Sync: 5 smazání čeká na…"
+        );
+        assert_eq!(
+            whole_words("Sync: 5 smazání čeká…".to_owned(), full),
+            "Sync: 5 smazání čeká…"
+        );
+        assert_eq!(whole_words("Syn…".to_owned(), full), "Syn…");
     }
 }

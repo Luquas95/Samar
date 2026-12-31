@@ -28,6 +28,7 @@ mod attachments;
 mod bars;
 mod board;
 mod bulk;
+mod caldav;
 mod closing;
 mod completion;
 mod conflict;
@@ -359,6 +360,13 @@ pub(crate) enum Message {
     OpenAgentView,
     /// Synchronizovat vault přes WebDAV teď.
     SyncNow,
+    /// Synchronizovat úkoly s kalendářem (CalDAV) teď.
+    CalDavNow,
+    /// Kliknutí na stav synchronizace souborů ve stavovém řádku: dotaz, který čeká na potvrzení,
+    /// jinak Nastavení → Vaulty.
+    SyncAsk,
+    /// Totéž u stavu synchronizace úkolů.
+    CalDavAsk,
     /// „Vrátit poslední hromadnou operaci“.
     UndoBulk,
     /// Zahodit index a sestavit ho znovu (paleta).
@@ -517,6 +525,14 @@ pub(crate) enum Prompt {
         lines: Vec<String>,
         deletes: Vec<String>,
     },
+    /// Plán první synchronizace úkolů s kalendářem, nebo mazání úkolů, které čeká na potvrzení.
+    ConfirmTasks {
+        first: bool,
+        lines: Vec<String>,
+        deletes: Vec<String>,
+        /// Kde by čekající mazání něco změnilo; podle toho se jmenuje dotaz i tlačítko.
+        side: caldav::Side,
+    },
     /// Náhled hromadné operace s potvrzením (ADR 0048).
     ConfirmBulk {
         title: String,
@@ -538,6 +554,10 @@ pub(crate) enum Prompt {
     },
     /// Odpojení vaultu od WebDAV (Nastavení → Vaulty).
     ConfirmDisconnect {
+        path: PathBuf,
+    },
+    /// Odpojení kalendáře pro úkoly od vaultu (Nastavení → Vaulty).
+    ConfirmDisconnectCalendar {
         path: PathBuf,
     },
     /// Klíčenka není dostupná: smí se heslo připojení vaultu uložit čitelně do `sync.toml`?
@@ -603,13 +623,15 @@ impl Prompt {
             | Self::UnsavedSettings { .. }
             | Self::Rescue { .. } => confirm_if(true),
             Self::ConfirmTrash { .. } => confirm_if(!direct),
-            Self::ConfirmSync { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
+            Self::ConfirmSync { first, deletes, .. }
+            | Self::ConfirmTasks { first, deletes, .. } => confirm_if(*first && deletes.is_empty()),
             Self::PlainPassword { locked: true, .. } | Self::PlainOption { locked: true, .. } => {
                 Some(PromptEnter::Retry)
             }
             Self::PlainPassword { .. }
             | Self::PlainOption { .. }
             | Self::ConfirmDisconnect { .. }
+            | Self::ConfirmDisconnectCalendar { .. }
             | Self::ConfirmDeleteOption { .. }
             | Self::ConfirmResetList { .. }
             | Self::ApproveExtension(_)
@@ -710,6 +732,7 @@ pub(crate) struct Samar {
     deleted: deleted::DeletedState,
     pub(crate) mobile: mobile::Mobile,
     sync: sync::SyncState,
+    caldav: caldav::CalDavState,
     /// Práce s klíčenkou, která běží na pozadí.
     keyring: keyring::Keyring,
     /// Stav nástěnek Kanban (zobrazení jako Markdown, tažená karta).
@@ -929,6 +952,7 @@ impl Samar {
             deleted: deleted::DeletedState::default(),
             mobile: mobile::Mobile::default(),
             sync: sync::SyncState::default(),
+            caldav: caldav::CalDavState::default(),
             keyring: keyring::Keyring::default(),
             board: board::BoardState::default(),
             time: time::TimeState::default(),
@@ -1125,7 +1149,8 @@ impl Samar {
         if self.agent_running() {
             subscriptions.push(Subscription::run_with(integrations::POLL, ticks));
         }
-        // Synchronizace: převzetí výsledku běhu a spouštění podle intervalu i v nečinnosti.
+        // Synchronizace souborů i úkolů: převzetí výsledku běhu a spouštění podle intervalu
+        // i v nečinnosti.
         if let Some(interval) = self.sync_tick() {
             subscriptions.push(Subscription::run_with(interval, ticks));
         }
@@ -1561,14 +1586,16 @@ impl Samar {
             }
             Message::PromptCancel => {
                 if let Some(prompt) = self.prompt.take() {
-                    if let Prompt::ConfirmSync { deletes, .. } = prompt {
-                        self.sync_decline(deletes);
-                    } else if let Prompt::PlainPassword { path, .. } = &prompt {
+                    // Odmítnuté mazání při synchronizaci čeká dál: stav ve stavovém řádku a na
+                    // kartě vaultu dotaz kdykoli otevře znovu.
+                    if let Prompt::PlainPassword { path, .. } = &prompt {
                         self.decline_plain_password(path);
                     } else if let Prompt::PlainOption { key, .. } = prompt {
                         self.answer_secret_option(key, PlainAnswer::Drop);
                     } else if matches!(prompt, Prompt::ApproveExtension(_)) {
                         self.refresh_hashes();
+                    } else if matches!(prompt, Prompt::ConfirmTasks { first: true, .. }) {
+                        self.calendar_plan_closed();
                     }
                     // Pod dialogem může být Nastavení (vypnutí modulu): klávesy pak patří jemu.
                     // Dialog otevřený ze stromu (F2, Delete) vrací klávesnici stromu.
@@ -1655,6 +1682,9 @@ impl Samar {
             }
             Message::OpenAgentView => self.open_agent_view(),
             Message::SyncNow => self.sync_start(true),
+            Message::CalDavNow => self.caldav_start(true),
+            Message::SyncAsk => return self.sync_ask(),
+            Message::CalDavAsk => return self.caldav_ask(),
             Message::UndoBulk => self.undo_bulk(),
             Message::RebuildIndex => {
                 if let Some(indexer) = &self.indexer {
@@ -2857,6 +2887,8 @@ pub(crate) mod tests {
         // Bez animací: panel se skryje hned a téma se nepřelívá, jako dřív (testy animací si
         // je zapnou samy).
         app.look.reduce_system = true;
+        // Testy se serverem nemluví: plán po uložení připojení si zapne jen test, který ho zkouší.
+        app.sync.quiet_save = true;
         app
     }
 

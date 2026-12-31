@@ -48,14 +48,18 @@ pub(crate) struct SyncState {
     running: Option<Running>,
     /// Poslední dokončený běh: čas a výsledek.
     pub last: Option<(String, Result<Report, String>)>,
+    /// Mazání, která čekala na potvrzení, než poslední běh selhal (všechna a z nich ta
+    /// v počítači): chyba běhu čekající dotaz neschová.
+    held: (Vec<String>, Vec<String>),
+    /// Po uložení nového připojení plán první synchronizace nepočítat. Jen pro testy, které se
+    /// serverem nemluví; aplikace ho počítá vždy.
+    pub(crate) quiet_save: bool,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
     /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
     confirmed: Vec<String>,
     /// Uživatel schválil plán první synchronizace (dál už se jen synchronizuje).
     first_approved: bool,
-    /// Mazání, která uživatel odmítl: automatický běh se na ně znovu neptá.
-    declined: Vec<String>,
     /// Vault, adresa a interval, ke kterým stav patří (`None` = není připojený).
     root: Option<PathBuf>,
     url: Option<String>,
@@ -69,6 +73,73 @@ pub(crate) struct SyncState {
     pub(super) contacts: BTreeMap<String, ServerContact>,
     /// Připojení, které čeká na souhlas s čitelným heslem v `sync.toml`.
     pub(super) consent: Option<Consent>,
+}
+
+/// Stav synchronizace (souborů nebo úkolů) pro stavový řádek a kartu vaultu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Status {
+    /// Krátký text na jeden řádek stavového řádku.
+    pub label: String,
+    /// Celý text pro kartu vaultu a bublinu.
+    pub full: String,
+    /// Technický důvod chyby; jen do bubliny.
+    pub detail: Option<String>,
+    pub bad: bool,
+    /// Na potvrzení čeká plán nebo mazání: kliknutí otevře dotaz.
+    pub asks: bool,
+    /// Běh něco zahodil (konflikt): stav ve stavovém řádku zůstane i v úzkém okně.
+    pub stays: bool,
+}
+
+impl Status {
+    pub(super) fn plain(text: &str) -> Self {
+        Self {
+            label: text.to_owned(),
+            full: text.to_owned(),
+            detail: None,
+            bad: false,
+            asks: false,
+            stays: false,
+        }
+    }
+
+    /// Text bubliny ve stavovém řádku: celý stav, technický důvod a co udělá kliknutí.
+    pub(crate) fn tip(&self) -> String {
+        let action = if self.asks {
+            "Kliknutím otevřeš dotaz."
+        } else {
+            "Kliknutím otevřeš Nastavení → Vaulty."
+        };
+        // Stav bez tečky na konci by s další větou splynul.
+        let stop = if self.full.ends_with(['.', '!', '?', '…']) {
+            ""
+        } else {
+            "."
+        };
+        match &self.detail {
+            Some(detail) => format!("{}{stop} {action}\n{detail}", self.full),
+            None => format!("{}{stop} {action}", self.full),
+        }
+    }
+}
+
+/// Stav jako věta na kartu vaultu: s tečkou na konci (ve stavovém řádku je bez ní).
+pub(super) fn sentence_end(text: String) -> String {
+    if text.ends_with(['.', '!', '?', '…', ':']) {
+        text
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// Kolik mazání čeká na potvrzení.
+pub(super) fn waiting_deletes(count: usize) -> String {
+    let waits = if (2..=4).contains(&count) {
+        "čekají"
+    } else {
+        "čeká"
+    };
+    format!("{count} smazání {waits} na potvrzení")
 }
 
 /// Neuložené připojení: klíčenka heslo nepřevzala.
@@ -156,7 +227,7 @@ fn plan_lines(report: &Report) -> Vec<String> {
             matches!(a, Action::DeleteRemote(_))
         }),
         (
-            "Smaže se v zařízení (kopie do .samar/sync-trash)",
+            "Smaže se v tomto počítači (kopie zůstane v .samar/sync-trash)",
             |a| matches!(a, Action::DeleteLocal(_)),
         ),
     ];
@@ -188,51 +259,91 @@ fn plan_lines(report: &Report) -> Vec<String> {
 }
 
 /// Řádky pro dialog s mazáním, které čeká na potvrzení.
-fn delete_lines(deletes: &[String]) -> Vec<String> {
-    const SHOWN: usize = 10;
+/// Říká, kde se co smaže: `local` jsou ta z `deletes`, která by smazala soubor v počítači,
+/// ostatní by ho smazala na serveru. Z každé skupiny nejvýš [`SHOWN_NAMES`] názvů.
+fn delete_lines(deletes: &[String], local: &[String]) -> Vec<String> {
     let mut lines = vec![format!(
-        "Synchronizace by smazala {} najednou (na serveru nebo v zařízení). \
-         Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
+        "Synchronizace by najednou smazala {}.",
         super::bars::plural(deletes.len(), "soubor", "soubory", "souborů")
     )];
-    lines.push(deletes[..deletes.len().min(SHOWN)].join(", "));
-    if deletes.len() > SHOWN {
-        lines.push(format!("a dalších {}", deletes.len() - SHOWN));
+    for (here, title) in [
+        (false, "Smaže se na serveru:"),
+        (
+            true,
+            "Smaže se v tomto počítači (kopie zůstane v .samar/sync-trash):",
+        ),
+    ] {
+        let names: Vec<&str> = deletes
+            .iter()
+            .filter(|path| local.contains(path) == here)
+            .map(String::as_str)
+            .collect();
+        if let Some(line) = named(title, &names) {
+            lines.push(line);
+        }
     }
+    lines.push("Častěji je to chyba (odpojený disk, prázdný server) než záměr.".to_owned());
+    lines.push(STAYS_WAITING.to_owned());
     lines
 }
 
+/// Nejvýš tolik názvů dotaz na mazání vypíše v jedné skupině.
+pub(super) const SHOWN_NAMES: usize = 5;
+
+/// Věta dotazu na mazání o tom, co udělá odložení.
+pub(super) const STAYS_WAITING: &str =
+    "Když to odložíš, nic se nezmění a dotaz zůstane ve stavovém řádku.";
+
+/// Řádek „nadpis: názvy“ s nejvýš [`SHOWN_NAMES`] názvy a počtem zbylých; bez názvů žádný.
+pub(super) fn named(title: &str, names: &[&str]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let shown = names[..names.len().min(SHOWN_NAMES)].join(", ");
+    Some(if names.len() > SHOWN_NAMES {
+        format!("{title} {shown} a další {}", names.len() - SHOWN_NAMES)
+    } else {
+        format!("{title} {shown}")
+    })
+}
+
+/// Začátek chyby klienta, když se se serverem nejde spojit.
+const UNREACHABLE: &str = "Spojení s WebDAV se nezdařilo";
+
+/// Co říct, když server neodpovídá; technický důvod patří do bubliny.
+pub(super) const SERVER_SILENT: &str = "Server neodpovídá. Zkontroluj adresu a připojení k síti.";
+
 /// Souhrn běhu pro stavový řádek.
 fn summary(report: &Report) -> String {
-    let mut parts = Vec::new();
-    for (count, word) in [
-        (report.uploaded, "nahráno"),
-        (report.downloaded, "staženo"),
-        (report.merged, "sloučeno"),
-        (report.deleted_local + report.deleted_remote, "smazáno"),
-        (report.conflicts.len(), "konfliktů"),
-    ] {
-        if count > 0 {
-            parts.push(format!("{count} {word}"));
-        }
+    // Konflikty první: stavový řádek dlouhý souhrn zkrátí a o ně nesmí přijít.
+    let mut parts: Vec<String> = [
+        (
+            report.conflicts.len(),
+            ["konflikt", "konflikty", "konfliktů"],
+        ),
+        (report.uploaded, ["nahrán", "nahrány", "nahráno"]),
+        (report.downloaded, ["stažen", "staženy", "staženo"]),
+        (report.merged, ["sloučen", "sloučeny", "sloučeno"]),
+        (
+            report.deleted_local + report.deleted_remote,
+            ["smazán", "smazány", "smazáno"],
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, [one, few, many])| super::bars::plural(count, one, few, many))
+    .collect();
+    if !report.held_deletes.is_empty() {
+        parts.push(waiting_deletes(report.held_deletes.len()));
     }
-    let base = if parts.is_empty() {
+    if !report.errors.is_empty() {
+        parts.push(format!("chyb: {}", report.errors.len()));
+    }
+    // „Beze změn“ vedle chyby nebo čekajícího mazání by mátlo.
+    if parts.is_empty() {
         "beze změn".to_owned()
     } else {
         parts.join(", ")
-    };
-    let base = if report.held_deletes.is_empty() {
-        base
-    } else {
-        format!(
-            "{base}, {} smazání čeká na potvrzení",
-            report.held_deletes.len()
-        )
-    };
-    if report.errors.is_empty() {
-        base
-    } else {
-        format!("{base}, chyb: {}", report.errors.len())
     }
 }
 
@@ -242,14 +353,38 @@ impl Samar {
         if first {
             self.sync.first_approved = true;
         }
-        self.sync.declined.clear();
         self.sync.confirmed = deletes;
         self.sync_start(true);
     }
 
-    /// Uživatel dialog zavřel: odmítnutá mazání se automaticky znovu nenabízejí.
-    pub(super) fn sync_decline(&mut self, deletes: Vec<String>) {
-        self.sync.declined = deletes;
+    /// Kliknutí na stav synchronizace: otevře dotaz na mazání, které čeká na potvrzení, jinak
+    /// Nastavení → Vaulty.
+    pub(super) fn sync_ask(&mut self) -> Task<Message> {
+        if self.prompt.is_some() {
+            return Task::none();
+        }
+        let (deletes, local) = self.sync_held();
+        let held = (!deletes.is_empty()).then(|| (deletes.to_vec(), delete_lines(deletes, local)));
+        match held {
+            Some((deletes, lines)) => {
+                // Dotaz si vezme klávesnici: Enter ani psaní nesmí skončit v poznámce.
+                self.ask_over_settings(Prompt::ConfirmSync {
+                    first: false,
+                    lines,
+                    deletes,
+                });
+                Task::none()
+            }
+            None => self.open_vaults(),
+        }
+    }
+
+    /// Zavře dotaz synchronizace, který už neplatí, a vrátí klávesnici editoru.
+    pub(super) fn sync_prompt_gone(&mut self) {
+        self.prompt = None;
+        if self.settings.is_none() && !self.tree_focus {
+            self.editor.request_focus();
+        }
     }
 
     /// Zjistí platné připojení otevřeného vaultu. Jiný vault nebo jiná adresa začínají s prázdným
@@ -277,11 +412,12 @@ impl Samar {
                 save: self.sync.save.take(),
                 contacts: std::mem::take(&mut self.sync.contacts),
                 consent: self.sync.consent.take(),
+                quiet_save: self.sync.quiet_save,
                 ..SyncState::default()
             };
             // Dialog s plánem starého připojení by potvrdil běh s novým.
             if matches!(self.prompt, Some(Prompt::ConfirmSync { .. })) {
-                self.prompt = None;
+                self.sync_prompt_gone();
             }
         }
         if self.sync.interval != interval {
@@ -299,10 +435,11 @@ impl Samar {
         if self.keyring_busy() || self.secret_option_waits() {
             return Some(KEYRING_POLL);
         }
-        if self.sync_running() || self.sync_testing() {
+        if self.sync_running() || self.sync_testing() || self.caldav_working() {
             return Some(RUNNING_POLL);
         }
-        (self.module_on(modules::SYNC) && self.sync.interval > 0).then_some(IDLE_POLL)
+        ((self.module_on(modules::SYNC) && self.sync.interval > 0) || self.caldav_scheduled())
+            .then_some(IDLE_POLL)
     }
 
     pub(super) fn sync_running(&self) -> bool {
@@ -317,21 +454,81 @@ impl Samar {
             .is_some_and(|run| run.root == vault || run.root == real_vault_path(vault))
     }
 
-    /// Text ve stavovém řádku (nebo `None`, když synchronizace není zapnutá ani neběžela).
-    pub(crate) fn sync_status(&self) -> Option<(String, bool)> {
+    /// Stav pro stavový řádek a kartu vaultu (`None`, když synchronizace není zapnutá ani
+    /// neběžela). Text pro stavový řádek je krátký a na jeden řádek; chyba je celá v bublině a na
+    /// kartě.
+    pub(crate) fn sync_state(&self) -> Option<Status> {
         if let Some(run) = &self.sync.running
             && Some(&run.root) == self.sync.root.as_ref()
         {
-            return Some(("Sync: probíhá…".to_owned(), false));
+            return Some(Status::plain("Sync: probíhá…"));
         }
         match &self.sync.last {
-            Some((at, Ok(report))) => Some((
-                format!("Sync {at}: {}", summary(report)),
-                !report.errors.is_empty(),
-            )),
-            Some((at, Err(error))) => Some((format!("Sync {at} selhal: {error}"), true)),
+            Some((at, Ok(report))) => {
+                let full = format!("Sync {at}: {}", summary(report));
+                let held = report.held_deletes.len();
+                Some(Status {
+                    label: if held > 0 {
+                        format!("Sync: {}", waiting_deletes(held))
+                    } else {
+                        full.lines().next().unwrap_or_default().to_owned()
+                    },
+                    full,
+                    detail: (!report.errors.is_empty()).then(|| report.errors.join("\n")),
+                    bad: !report.errors.is_empty(),
+                    asks: held > 0,
+                    stays: false,
+                })
+            }
+            Some((at, Err(error))) => {
+                // Nedostupný server srozumitelně; technický důvod jen do bubliny.
+                let (text, detail) = if error.starts_with(UNREACHABLE) {
+                    (SERVER_SILENT, Some(error.clone()))
+                } else {
+                    (error.as_str(), None)
+                };
+                // Mazání, které čekalo před chybou, čeká dál a kliknutí otevře jeho dotaz.
+                let held = self.sync_held().0.len();
+                Some(Status {
+                    label: if held > 0 {
+                        format!("Sync: nepovedlo se, {}", waiting_deletes(held))
+                    } else {
+                        "Sync: nepovedlo se".to_owned()
+                    },
+                    full: format!("Sync {at}: nepovedlo se. {text}"),
+                    detail,
+                    bad: true,
+                    asks: held > 0,
+                    stays: false,
+                })
+            }
             None => None,
         }
+    }
+
+    /// Mazání, která čekají na potvrzení (všechna a z nich ta v počítači): z posledního běhu,
+    /// po jeho chybě ta z běhu před ním.
+    pub(super) fn sync_held(&self) -> (&[String], &[String]) {
+        match &self.sync.last {
+            Some((_, Ok(report))) => (&report.held_deletes, &report.held_local),
+            _ => (&self.sync.held.0, &self.sync.held.1),
+        }
+    }
+
+    /// Zapíše výsledek běhu; chyba nechá čekat mazání, které čekalo před ní.
+    fn sync_done(&mut self, at: String, result: Result<Report, String>) {
+        if result.is_err()
+            && let Some((_, Ok(before))) = self.sync.last.take()
+        {
+            self.sync.held = (before.held_deletes, before.held_local);
+        }
+        self.sync.last = Some((at, result));
+    }
+
+    /// Celý text stavu a jestli jde o chybu (pro kartu vaultu).
+    #[cfg(test)]
+    pub(crate) fn sync_status(&self) -> Option<(String, bool)> {
+        self.sync_state().map(|state| (state.full, state.bad))
     }
 
     /// Spustí synchronizaci. `manual` = příkaz uživatele (hlásí chybějící nastavení).
@@ -352,6 +549,13 @@ impl Samar {
         if self.sync_saving() {
             if manual {
                 self.inform("Ještě se ukládá připojení, zkus to za chvíli.");
+            }
+            return;
+        }
+        // Synchronizace úkolů zapisuje do stejných poznámek: vždy po sobě.
+        if self.caldav_running() {
+            if manual {
+                self.inform("Právě se synchronizují úkoly. Soubory synchronizuj, až skončí.");
             }
             return;
         }
@@ -432,9 +636,10 @@ impl Samar {
             self.keyring.opened = true;
             self.refresh_shown_vaults();
         }
+        let calendar = self.caldav_poll(now);
         let task = self.keyring_poll();
         self.sync_run_poll(now);
-        task
+        Task::batch([calendar, task])
     }
 
     /// Přečte výsledek dokončeného běhu a podle intervalu spustí další.
@@ -461,30 +666,29 @@ impl Samar {
                 }
                 if dry_run {
                     match result {
-                        Ok(report) => {
-                            self.notice = None;
-                            self.prompt = Some(Prompt::ConfirmSync {
-                                first: true,
-                                lines: plan_lines(&report),
-                                deletes: report.held_deletes,
-                            });
-                        }
+                        // Dotaz si vezme klávesnici: Enter ani psaní nesmí skončit v poznámce.
+                        Ok(report) => self.ask_over_settings(Prompt::ConfirmSync {
+                            first: true,
+                            lines: plan_lines(&report),
+                            deletes: report.held_deletes,
+                        }),
                         Err(error) => {
                             let at = crate::clock::now().strftime("%H:%M").to_string();
-                            self.sync.last = Some((at, Err(error)));
+                            self.sync_done(at, Err(error));
                         }
                     }
                     return;
                 }
+                // Automatický běh dotaz neotevírá, uživatel může právě psát: čekající mazání
+                // ukáže stavový řádek a karta vaultu a dotaz otevře kliknutí ([`Self::sync_ask`]).
                 if let Ok(report) = &result
                     && !report.held_deletes.is_empty()
-                    && (manual || report.held_deletes != self.sync.declined)
+                    && manual
                     && self.prompt.is_none()
                 {
-                    self.notice = None;
-                    self.prompt = Some(Prompt::ConfirmSync {
+                    self.ask_over_settings(Prompt::ConfirmSync {
                         first: false,
-                        lines: delete_lines(&report.held_deletes),
+                        lines: delete_lines(&report.held_deletes, &report.held_local),
                         deletes: report.held_deletes.clone(),
                     });
                 }
@@ -505,7 +709,7 @@ impl Samar {
                 {
                     indexer.sync();
                 }
-                self.sync.last = Some((at, result));
+                self.sync_done(at, result);
             }
             return;
         }
@@ -517,7 +721,8 @@ impl Samar {
         }
         match self.sync.next {
             None => self.sync.next = Some(now + Duration::from_secs(minutes * 60)),
-            Some(due) if now >= due => {
+            // Dokud běží synchronizace úkolů, počká na její konec.
+            Some(due) if now >= due && !self.caldav_running() => {
                 self.sync.next = Some(now + Duration::from_secs(minutes * 60));
                 self.sync_start(false);
             }
@@ -564,7 +769,6 @@ mod tests {
         };
         enter(&mut app, false, vec!["a.md".to_owned()]);
         assert!(app.sync.confirmed.is_empty() && !app.sync.first_approved);
-        assert_eq!(app.sync.declined, ["a.md"]);
         enter(&mut app, true, vec!["a.md".to_owned()]);
         assert!(!app.sync.first_approved);
         enter(&mut app, true, Vec::new());
@@ -593,16 +797,98 @@ mod tests {
         assert_eq!(lines[2], "Smaže se na serveru (1): x.md");
         assert_eq!(plan_lines(&Report::default()).len(), 1);
         let deletes: Vec<String> = (0..12).map(|i| format!("d{i}.md")).collect();
-        let lines = delete_lines(&deletes);
+        // Dotaz říká, kde se co smaže, a z každé skupiny jmenuje nejvýš pět souborů.
+        let local: Vec<String> = deletes[..2].to_vec();
+        let lines = delete_lines(&deletes, &local);
+        assert_eq!(
+            lines,
+            [
+                "Synchronizace by najednou smazala 12 souborů.",
+                "Smaže se na serveru: d2.md, d3.md, d4.md, d5.md, d6.md a další 5",
+                "Smaže se v tomto počítači (kopie zůstane v .samar/sync-trash): d0.md, d1.md",
+                "Častěji je to chyba (odpojený disk, prázdný server) než záměr.",
+                STAYS_WAITING,
+            ]
+        );
+        // Jen jeden směr: druhá skupina chybí.
+        let lines = delete_lines(&deletes[..2], &local);
         assert!(
-            lines[0].contains("12 souborů") && lines[2] == "a dalších 2",
+            lines.len() == 4 && lines[1].ends_with("sync-trash): d0.md, d1.md"),
             "{lines:?}"
         );
+        // Čekající mazání se nehlásí jako „beze změn“.
         let held = Report {
             held_deletes: deletes,
             ..Report::default()
         };
-        assert_eq!(summary(&held), "beze změn, 12 smazání čeká na potvrzení");
+        assert_eq!(summary(&held), "12 smazání čeká na potvrzení");
+    }
+
+    #[test]
+    fn the_status_bar_text_is_short_and_an_automatic_run_never_opens_the_dialog() {
+        let dir = vault_dir(&[("a.md", "A")]);
+        let mut app = app();
+        let _ = app.update(Message::OpenVault(dir.path().to_owned()));
+        // Chyba je ve stavovém řádku jen krátce, celá na kartě a v bublině.
+        let error = format!("Server odpověděl chybou.\n{}", "x".repeat(300));
+        app.sync.last = Some(("10:00".into(), Err(error.clone())));
+        let state = app.sync_state().unwrap();
+        assert_eq!(state.label, "Sync: nepovedlo se");
+        assert!(state.bad && !state.asks && state.full.ends_with(&error));
+        assert_eq!(app.sync_status().unwrap().0, state.full);
+        // Nedostupný server: srozumitelná věta, technický důvod jen v bublině.
+        let error = format!("{UNREACHABLE}: dns error");
+        app.sync.last = Some(("10:00".into(), Err(error.clone())));
+        let state = app.sync_state().unwrap();
+        assert_eq!(state.label, "Sync: nepovedlo se");
+        assert_eq!(
+            state.full,
+            format!("Sync 10:00: nepovedlo se. {SERVER_SILENT}")
+        );
+        assert_eq!(state.detail, Some(error));
+        // Mazání, které čeká po automatickém běhu: dotaz otevře až kliknutí na stav.
+        let held = Report {
+            held_deletes: vec!["b.md".to_owned(); 5],
+            ..Report::default()
+        };
+        app.sync.last = Some(("10:00".into(), Ok(held)));
+        let state = app.sync_state().unwrap();
+        assert_eq!(state.label, "Sync: 5 smazání čeká na potvrzení");
+        assert!(state.asks && app.prompt.is_none());
+        let _ = app.update(Message::SyncAsk);
+        let Some(Prompt::ConfirmSync { first, deletes, .. }) = &app.prompt else {
+            panic!("dotaz na mazání");
+        };
+        assert!(!first && deletes.len() == 5);
+        // Zrušený dotaz čeká dál.
+        let _ = app.update(Message::PromptCancel);
+        assert!(app.prompt.is_none() && app.sync_state().unwrap().asks);
+        // Bublina: stav bez tečky nesplyne s další větou.
+        assert!(
+            app.sync_state()
+                .unwrap()
+                .tip()
+                .ends_with("čeká na potvrzení. Kliknutím otevřeš dotaz.")
+        );
+        // Chyba dalšího běhu čekající mazání neschová: stav ho hlásí dál a kliknutí otevře dotaz.
+        app.sync_done("10:05".into(), Err("Server odpověděl chybou.".into()));
+        let state = app.sync_state().unwrap();
+        assert_eq!(
+            state.label,
+            "Sync: nepovedlo se, 5 smazání čeká na potvrzení"
+        );
+        assert!(state.bad && state.asks && app.sync_held().0.len() == 5);
+        let _ = app.update(Message::SyncAsk);
+        assert!(matches!(
+            &app.prompt,
+            Some(Prompt::ConfirmSync { first: false, deletes, .. }) if deletes.len() == 5
+        ));
+        let _ = app.update(Message::PromptCancel);
+        // Druhá chyba po sobě ho neztratí; povedený běh bez mazání ano.
+        app.sync_done("10:06".into(), Err("x".into()));
+        assert_eq!(app.sync_held().0.len(), 5);
+        app.sync_done("10:07".into(), Ok(Report::default()));
+        assert!(app.sync_held().0.is_empty() && !app.sync_state().unwrap().asks);
     }
 
     #[test]
@@ -616,7 +902,7 @@ mod tests {
             deletes: vec!["b.md".into()],
         });
         let _ = app.update(Message::PromptCancel);
-        assert_eq!(app.sync.declined, vec!["b.md".to_owned()]);
+        assert!(app.prompt.is_none() && app.sync.confirmed.is_empty());
         app.prompt = Some(Prompt::ConfirmSync {
             first: true,
             lines: vec!["x".into()],
@@ -624,7 +910,6 @@ mod tests {
         });
         let _ = app.update(Message::PromptSubmit);
         assert!(app.prompt.is_none() && app.sync.first_approved);
-        assert!(app.sync.declined.is_empty());
         // Bez nastavení se nespustí; potvrzení počká na další běh.
         assert_eq!(app.sync.confirmed, vec!["b.md".to_owned()]);
     }
@@ -661,10 +946,22 @@ mod tests {
             errors: vec!["x".into()],
             ..Report::default()
         };
+        // Konflikty první a všechno skloňované.
+        assert_eq!(summary(&report), "1 konflikt, 2 nahrány, 1 stažen, chyb: 1");
+        let many = Report {
+            uploaded: 5,
+            merged: 1,
+            deleted_local: 2,
+            conflicts: vec!["a".into(), "b".into()],
+            ..Report::default()
+        };
         assert_eq!(
-            summary(&report),
-            "2 nahráno, 1 staženo, 1 konfliktů, chyb: 1"
+            summary(&many),
+            "2 konflikty, 5 nahráno, 1 sloučen, 2 smazány"
         );
+        assert_eq!(waiting_deletes(1), "1 smazání čeká na potvrzení");
+        assert_eq!(waiting_deletes(3), "3 smazání čekají na potvrzení");
+        assert_eq!(waiting_deletes(5), "5 smazání čeká na potvrzení");
     }
 
     #[test]
@@ -727,7 +1024,6 @@ mod tests {
         app.global_config = Some(config.path().join("config.toml"));
         let _ = app.update(Message::OpenVault(a.path().to_owned()));
         app.sync.first_approved = true;
-        app.sync.declined = vec!["x.md".into()];
         app.sync.confirmed = vec!["y.md".into()];
         app.sync.last = Some(("10:00".into(), Ok(Report::default())));
         let _ = app.sync_poll(Instant::now());
@@ -749,7 +1045,7 @@ mod tests {
         assert!(app.sync_running_for(a.path()));
         let _ = app.update(Message::OpenVault(b.path().to_owned()));
         assert!(!app.sync.first_approved && app.sync.next.is_none() && app.sync.last.is_none());
-        assert!(app.sync.declined.is_empty() && app.sync.confirmed.is_empty());
+        assert!(app.sync.confirmed.is_empty());
         assert!(app.sync_status().is_none(), "běh patří jinému vaultu");
         let _ = app.sync_poll(Instant::now());
         assert!(!app.sync_running() && app.prompt.is_none() && app.sync.last.is_none());

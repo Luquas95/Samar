@@ -14,6 +14,10 @@ use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 use samar_core::sync_connections::MAX_SYNC_INTERVAL;
 
+mod calendar;
+
+use super::caldav::ProbeKind;
+use super::caldav::{CalendarForm, CalendarInfo};
 use super::focus_ring::{Inert, stop_id};
 use super::keyring::SecretState;
 use super::keyring_cleanup::leftover_text;
@@ -52,7 +56,7 @@ fn field_key(field: FormField) -> &'static str {
 }
 
 /// Slova, podle kterých stránku najde hledání v Nastavení (vedle jejího názvu).
-pub(super) const KEYWORDS: &str = "WebDAV synchronizace připojení server cloud adresa uživatel heslo šifrování interval nedávné složka otevřít odebrat odpojit";
+pub(super) const KEYWORDS: &str = "WebDAV synchronizace připojení server cloud adresa uživatel heslo šifrování interval nedávné složka otevřít odebrat odpojit CalDAV kalendář úkoly";
 
 /// Text, který se nevypíše ani v ladicím výstupu zprávy (heslo).
 #[derive(Clone)]
@@ -89,6 +93,17 @@ pub(crate) enum VaultsMessage {
     CleanKeyring(PathBuf),
     /// Ukáže nastavení vaultu: „Platí pro“ se přepne na něj a otevře se daný oddíl.
     Show(PathBuf, &'static str),
+    /// Otevře formulář připojení kalendáře pro úkoly (nový, nebo s dosavadními údaji). Jeho pole
+    /// se upravují, ověřují a ukládají stejnými zprávami jako formulář WebDAV.
+    ConnectCalendar(PathBuf),
+    /// Najde na serveru kalendáře pro úkoly podle údajů ve formuláři.
+    FindCalendars,
+    /// Vyplní adresu vybraného kalendáře.
+    PickCalendar(String),
+    /// Zeptá se na odpojení kalendáře od vaultu.
+    DisconnectCalendar(PathBuf),
+    /// Synchronizuje úkoly otevřeného vaultu s kalendářem.
+    SyncTasks,
 }
 
 /// Úprava pole formuláře.
@@ -113,6 +128,8 @@ pub(super) struct VaultsPage {
     /// Dosavadní společné připojení, které jde převzít.
     shared: Option<SyncConnectionInfo>,
     pub(super) form: Option<ConnectForm>,
+    /// Rozepsané připojení kalendáře pro úkoly; otevřený je vždy nejvýš jeden z obou formulářů.
+    pub(super) calendar: Option<CalendarDraft>,
     /// Výsledek poslední akce, který se má ukázat u vaultu.
     note: Option<Note>,
     /// Pole nebo tlačítko, kterému dát klávesnici.
@@ -128,6 +145,8 @@ struct Note {
     text: String,
     /// Chyba nebo upozornění, jinak potvrzení.
     bad: bool,
+    /// Týká se kalendáře pro úkoly: ukáže se v části „Úkoly v kalendáři“.
+    calendar: bool,
 }
 
 impl VaultsPage {
@@ -138,20 +157,27 @@ impl VaultsPage {
 
     /// Stavy hesel na stránce, na které se jde zeptat klíčenky.
     pub(super) fn secrets(&mut self) -> impl Iterator<Item = &mut SecretState> {
-        let cards = self
-            .cards
-            .iter_mut()
-            .filter_map(|card| match &mut card.connection {
+        let mut states: Vec<&mut SecretState> = Vec::new();
+        for card in &mut self.cards {
+            match &mut card.connection {
                 SyncConnectionState::Own(info) | SyncConnectionState::Inherited(info) => {
-                    Some([&mut info.password, &mut info.passphrase])
+                    states.push(&mut info.password);
+                    states.push(&mut info.passphrase);
                 }
-                SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => None,
-            });
-        let form = self
-            .form
-            .iter_mut()
-            .map(|form| [&mut form.password, &mut form.passphrase]);
-        cards.chain(form).flatten()
+                SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => {}
+            }
+            if let Some(calendar) = &mut card.calendar {
+                states.push(&mut calendar.password);
+            }
+        }
+        if let Some(form) = &mut self.form {
+            states.push(&mut form.password);
+            states.push(&mut form.passphrase);
+        }
+        if let Some(form) = &mut self.calendar {
+            states.push(&mut form.password);
+        }
+        states.into_iter()
     }
 
     /// Je text `notice` vidět jako zpráva u vaultu?
@@ -180,6 +206,10 @@ struct VaultCard {
     /// Složka na disku není.
     missing: bool,
     connection: SyncConnectionState,
+    /// S připojeným úložištěm se vault ještě nesynchronizoval.
+    first: bool,
+    /// Připojený kalendář pro úkoly.
+    calendar: Option<CalendarInfo>,
 }
 
 impl VaultCard {
@@ -258,6 +288,64 @@ impl ConnectForm {
     }
 }
 
+/// Rozepsaný formulář připojení kalendáře pro úkoly.
+#[derive(Debug)]
+pub(super) struct CalendarDraft {
+    vault: PathBuf,
+    fields: CalendarForm,
+    /// Interval tak, jak je napsaný; na číslo se převede při uložení.
+    interval: String,
+    password: SecretState,
+    error: Option<FormError>,
+    /// Údaje, se kterými se formulář otevřel.
+    start: (CalendarForm, String),
+}
+
+impl CalendarDraft {
+    fn new(vault: &Path, info: Option<&CalendarInfo>) -> Self {
+        let fields = info.map(CalendarForm::from).unwrap_or_default();
+        let interval = fields.interval.to_string();
+        Self {
+            vault: vault.to_owned(),
+            start: (fields.clone(), interval.clone()),
+            interval,
+            fields,
+            password: info.map_or(SecretState::Missing, |info| info.password.clone()),
+            error: None,
+        }
+    }
+
+    /// Napsal uživatel něco, co není uložené?
+    fn changed(&self) -> bool {
+        self.fields != self.start.0 || self.interval.trim() != self.start.1
+    }
+
+    /// Úprava pole; pole, která formulář kalendáře nemá, se ho netýkají.
+    fn edit(&mut self, edit: FormEdit) {
+        self.error = None;
+        let fields = &mut self.fields;
+        match edit {
+            FormEdit::Url(url) => fields.url = url,
+            FormEdit::User(user) => fields.user = user,
+            FormEdit::Password(Hidden(password)) => {
+                fields.password = Some(password).filter(|text| !text.is_empty());
+            }
+            FormEdit::AllowHttp(on) => fields.allow_http = on,
+            FormEdit::Interval(text) => self.interval = text,
+            FormEdit::IntervalStep(delta) => {
+                let value = self.minutes().saturating_add(delta);
+                self.interval = value.clamp(0, i64::from(MAX_SYNC_INTERVAL)).to_string();
+            }
+            FormEdit::Encrypt(_) | FormEdit::Passphrase(_) | FormEdit::Settings(_) => {}
+        }
+    }
+
+    /// Interval pro krokování; nečitelný text se počítá jako nula.
+    fn minutes(&self) -> i64 {
+        self.interval.trim().parse().unwrap_or(0)
+    }
+}
+
 /// Stav, dokud klíčenka nesmaže hesla odpojovaného vaultu.
 const DISCONNECTING: &str = "Odpojuji…";
 /// Stav, dokud klíčenka nesmaže heslo, které v ní po vaultu zůstalo.
@@ -327,10 +415,21 @@ impl Samar {
             .iter()
             .cloned()
             .chain(others)
-            .map(|path| VaultCard {
+            .map(|path| (self.sync_connection_of(&path), path))
+            .map(|(connection, path)| VaultCard {
                 open: Some(&path) == open.as_ref(),
                 missing: !path.is_dir(),
-                connection: self.sync_connection_of(&path),
+                first: match &connection {
+                    SyncConnectionState::Own(info) | SyncConnectionState::Inherited(info) => {
+                        samar_sync::engine::is_first_run(
+                            &path,
+                            &samar_sync::engine::remote_id(&info.url),
+                        )
+                    }
+                    SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => false,
+                },
+                connection,
+                calendar: self.caldav_connection_of(&path),
                 real: samar_core::sync_connections::real_vault_path(&path),
                 path,
             })
@@ -357,6 +456,16 @@ impl Samar {
                     form.password = info.password.clone();
                     form.passphrase = info.passphrase.clone();
                 }
+            }
+            page.calendar
+                .take_if(|form| !cards.iter().any(|card| card.path == form.vault));
+            if let Some(form) = &mut page.calendar
+                && let Some(info) = cards
+                    .iter()
+                    .find(|card| card.path == form.vault)
+                    .and_then(|card| card.calendar.as_ref())
+            {
+                form.password = info.password.clone();
             }
             page.cards = cards;
             page.shared = shared;
@@ -395,7 +504,7 @@ impl Samar {
         let compact = self.mobile.compact();
         self.settings.as_ref().is_some_and(|window| {
             window.section == VAULTS
-                && window.vaults.form.is_some()
+                && (window.vaults.form.is_some() || window.vaults.calendar.is_some())
                 && window.search.trim().is_empty()
                 && !(compact && window.nav_open)
         })
@@ -405,6 +514,18 @@ impl Samar {
     pub(super) fn vault_form_changed(&self) -> bool {
         self.open_form()
             .is_some_and(|form| form.changed() && !self.sync_saving_for(&form.vault))
+            || self
+                .open_calendar()
+                .is_some_and(|form| form.changed() && !self.caldav_saving_for(&form.vault))
+    }
+
+    /// Ukládá se právě otevřený formulář (WebDAV nebo kalendáře)?
+    fn open_form_saving(&self) -> bool {
+        self.open_form()
+            .is_some_and(|form| self.sync_saving_for(&form.vault))
+            || self
+                .open_calendar()
+                .is_some_and(|form| self.caldav_saving_for(&form.vault))
     }
 
     fn open_form(&self) -> Option<&ConnectForm> {
@@ -414,6 +535,7 @@ impl Samar {
     /// Otevře stránku Vaulty u rozepsaného formuláře.
     pub(super) fn show_vault_form(&mut self) {
         self.settings_message(SettingsMessage::Section(VAULTS));
+        // Oba formuláře mají pole adresy pod stejným klíčem.
         if let Some(window) = &mut self.settings {
             window.scroll = Some(ScrollTarget::Focus);
             window.vaults.focus = Some(field_id(URL_FIELD));
@@ -422,20 +544,22 @@ impl Samar {
 
     /// Zavře formulář bez uložení.
     pub(super) fn drop_vault_form(&mut self) {
-        if let Some(window) = &mut self.settings
-            && let Some(form) = window.vaults.form.take()
-        {
-            window.vaults.focus_card(&form.vault);
+        if let Some(window) = &mut self.settings {
+            if let Some(form) = window.vaults.form.take() {
+                window.vaults.focus_card(&form.vault);
+            }
+            if let Some(form) = window.vaults.calendar.take() {
+                window.vaults.focus = Some(vault_stop("calendar-connect", &form.vault));
+            }
         }
         self.sync_test_clear();
+        self.caldav_probe_clear();
     }
 
     /// Zavírá se Nastavení, když se připojení teprve ukládá: poprvé počká na klíčenku a zavře se
     /// samo (`true`), podruhé už nečeká a uložení doběhne na pozadí.
     pub(super) fn close_after_saving(&mut self) -> bool {
-        let saving = self
-            .open_form()
-            .is_some_and(|form| self.sync_saving_for(&form.vault));
+        let saving = self.open_form_saving();
         let Some(window) = &mut self.settings else {
             return false;
         };
@@ -452,12 +576,22 @@ impl Samar {
 
     /// Ukáže zprávu u vaultu; bez otevřeného Nastavení ve stavovém řádku.
     fn vault_note(&mut self, vault: &Path, note: Option<String>, bad: bool) {
+        self.note_at(vault, note, bad, false);
+    }
+
+    /// Zpráva o kalendáři pro úkoly: na kartě vaultu se ukáže v části „Úkoly v kalendáři“.
+    fn calendar_note(&mut self, vault: &Path, note: Option<String>, bad: bool) {
+        self.note_at(vault, note, bad, true);
+    }
+
+    fn note_at(&mut self, vault: &Path, note: Option<String>, bad: bool, calendar: bool) {
         match (&mut self.settings, note) {
             (Some(window), note) => {
                 window.vaults.note = note.map(|text| Note {
                     vault: vault.to_owned(),
                     text,
                     bad,
+                    calendar,
                 });
             }
             (None, Some(note)) if bad => self.notice = Some(note),
@@ -482,10 +616,7 @@ impl Samar {
 
     pub(super) fn vaults_message(&mut self, message: VaultsMessage) {
         // Ukládané údaje se do odpovědi klíčenky nemění.
-        let saving = self
-            .open_form()
-            .is_some_and(|form| self.sync_saving_for(&form.vault));
-        if saving
+        if self.open_form_saving()
             && matches!(
                 message,
                 VaultsMessage::Edit(_)
@@ -493,12 +624,20 @@ impl Samar {
                     | VaultsMessage::Save
                     | VaultsMessage::Cancel
                     | VaultsMessage::Connect(_)
+                    | VaultsMessage::ConnectCalendar(_)
+                    | VaultsMessage::FindCalendars
+                    | VaultsMessage::PickCalendar(_)
             )
         {
             return;
         }
         if let VaultsMessage::Connect(vault) = &message
             && self.ask_unsaved(After::Connect(vault.clone()))
+        {
+            return;
+        }
+        if let VaultsMessage::ConnectCalendar(vault) = &message
+            && self.ask_unsaved(After::ConnectCalendar(vault.clone()))
         {
             return;
         }
@@ -522,8 +661,41 @@ impl Samar {
                     .find(|card| card.path == vault)
                     .and_then(VaultCard::info);
                 page.form = Some(ConnectForm::new(&vault, info));
+                page.calendar = None;
                 page.focus = Some(field_id(URL_FIELD));
                 self.sync_test_clear();
+                self.caldav_probe_clear();
+            }
+            VaultsMessage::ConnectCalendar(vault) => {
+                let info = page
+                    .cards
+                    .iter()
+                    .find(|card| card.path == vault)
+                    .and_then(|card| card.calendar.as_ref());
+                page.calendar = Some(CalendarDraft::new(&vault, info));
+                page.form = None;
+                page.focus = Some(field_id(URL_FIELD));
+                self.sync_test_clear();
+                self.caldav_probe_clear();
+            }
+            VaultsMessage::FindCalendars => self.calendar_probe(ProbeKind::Find),
+            VaultsMessage::PickCalendar(url) => self.calendar_pick(url),
+            VaultsMessage::DisconnectCalendar(path) => {
+                self.ask_over_settings(Prompt::ConfirmDisconnectCalendar { path });
+            }
+            VaultsMessage::SyncTasks => {
+                let Some(root) = self
+                    .workspace
+                    .as_ref()
+                    .map(|ws| ws.vault().root().to_owned())
+                else {
+                    return;
+                };
+                let result = self.with_warning(|app| {
+                    app.caldav_start(true);
+                    Ok(())
+                });
+                self.vault_note(&root, result.unwrap_or_else(Some), true);
             }
             VaultsMessage::UseShared(vault) => {
                 let Some(shared) = page.shared.clone() else {
@@ -533,6 +705,10 @@ impl Samar {
                 if let Err(error) = self.sync_save(&vault, &SyncForm::from(&shared), false) {
                     self.vault_save_failed(&vault, error);
                 }
+            }
+            VaultsMessage::Edit(edit) if page.calendar.is_some() => self.calendar_edit(edit),
+            VaultsMessage::Test if page.calendar.is_some() => {
+                self.calendar_probe(ProbeKind::Test);
             }
             VaultsMessage::Edit(edit) => {
                 // Výsledek ověření platil pro předchozí údaje; intervalu a přenosu nastavení se netýká.
@@ -644,6 +820,9 @@ impl Samar {
 
     /// Uloží formulář na pozadí; po úspěchu se udělá `next`.
     pub(super) fn save_vault_form(&mut self, next: Option<After>) {
+        if self.open_calendar().is_some() {
+            return self.save_calendar_form(next);
+        }
         let Some(form) = self.open_form() else {
             return;
         };
@@ -695,11 +874,36 @@ impl Samar {
                 }
                 self.refresh_vaults();
                 let closing = after == Some(After::Close);
+                // Uložení, po kterém se jde jinam (jiný vault, konec aplikace), plán neukazuje.
+                let stays = after.is_none();
                 if let Some(next) = after {
                     task = self.continue_after(next);
                 }
+                // Nové připojení otevřeného vaultu: plán první synchronizace hned, uživatel
+                // nemusí hledat tlačítko. Plán zároveň připojení ověří.
+                let plan = stays
+                    && !self.sync.quiet_save
+                    && self.module_on(modules::SYNC)
+                    && self.settings.as_ref().is_some_and(|window| {
+                        window.vaults.cards.iter().any(|card| {
+                            card.open
+                                && card.first
+                                && (card.path == vault || card.real == vault)
+                                && matches!(card.connection, SyncConnectionState::Own(_))
+                        })
+                    });
                 if !closing || self.settings.is_none() {
-                    self.vault_note(&vault, Some(text), false);
+                    // Neověřené připojení je upozornění, ne potvrzení.
+                    let unverified = !plan && text.starts_with(crate::app::caldav::UNVERIFIED);
+                    let text = if plan {
+                        "Připojení uloženo.".to_owned()
+                    } else {
+                        text
+                    };
+                    self.vault_note(&vault, Some(text), unverified);
+                }
+                if plan {
+                    self.sync_start(true);
                 }
             }
             // Dotaz nesmí překrýt jiný dialog ani se ztratit pod ním.
@@ -750,6 +954,12 @@ impl Samar {
     /// Uloží odložené připojení znovu: `plain` = uživatel souhlasí s čitelným heslem
     /// v `sync.toml`, jinak se zkusí klíčenka.
     pub(super) fn save_consented(&mut self, vault: &Path, plain: bool) {
+        if let Some(consent) = self.caldav.consent.take() {
+            if let Err(error) = self.caldav_save(vault, &consent.form, plain) {
+                self.calendar_save_failed(vault, error);
+            }
+            return;
+        }
         if let Some(consent) = self.sync.consent.take()
             && let Err(error) = self.sync_save(vault, &consent.form, plain)
         {
@@ -759,6 +969,9 @@ impl Samar {
 
     /// Uživatel čitelné heslo odmítl: nic se neuloží, formulář zůstane.
     pub(super) fn decline_plain_password(&mut self, vault: &Path) {
+        if let Some(consent) = self.caldav.consent.take() {
+            return self.calendar_save_failed(vault, not_stored(consent.detail));
+        }
         if let Some(consent) = self.sync.consent.take() {
             self.vault_save_failed(vault, not_stored(consent.detail));
         }
@@ -890,6 +1103,16 @@ impl Samar {
             if let Some(form) = page.form.as_ref().filter(|form| form.vault == card.path) {
                 rows.extend(self.vault_form(form, wide));
             }
+            if let Some(section) = self.calendar_section(page, card, wide) {
+                rows.push(self.card_line(section, false, 12.0));
+            }
+            if let Some(form) = page
+                .calendar
+                .as_ref()
+                .filter(|form| form.vault == card.path)
+            {
+                rows.extend(self.calendar_form(form, wide));
+            }
             body = body.push(self.settings_card(None, rows));
         }
         body.into()
@@ -923,6 +1146,22 @@ impl Samar {
         if card.open {
             title = title.push(self.badge("otevřený"));
         }
+        // Volby vaultu patří k vaultu, ne k jeho připojení: odkaz je u názvu.
+        if !card.missing {
+            title = title.push(self.stop_link(
+                vault_stop("settings", &card.path),
+                "Nastavení vaultu",
+                true,
+                msg(VaultsMessage::Show(card.path.clone(), "general")),
+                "Ukázat a měnit volby tohoto vaultu".to_owned(),
+            ));
+        }
+        let mut heading = self.ui_font.font;
+        heading.weight = iced::font::Weight::Semibold;
+        let heading = text("Synchronizace souborů (WebDAV)")
+            .font(heading)
+            .size(style::small_size(size))
+            .color(style::color(c.heading));
         let (state, color) = match &card.connection {
             SyncConnectionState::Own(info) => (
                 format!("WebDAV: {} · uživatel {}", info.url, info.user),
@@ -942,6 +1181,8 @@ impl Samar {
         if card.missing {
             info = info.push(self.small("složka nenalezena".to_owned(), c.warning));
         }
+        // Stav připojení je pod nadpisem své části, stejně jako u kalendáře.
+        info = info.push(container(heading).padding(iced::Padding::ZERO.top(6.0)));
         let disconnecting = self.sync_disconnecting(&card.path);
         info = info.push(if disconnecting {
             self.long_text(DISCONNECTING.to_owned(), c.muted)
@@ -976,16 +1217,39 @@ impl Samar {
             );
         let module_on = self.module_on(modules::SYNC);
         // Poslední synchronizace otevřeného vaultu; povedená připojení zároveň ověřila.
-        let last = self.sync_status().filter(|_| card.open && connected);
+        let last = self.sync_state().filter(|_| card.open && connected);
         if let SyncConnectionState::Own(own) | SyncConnectionState::Inherited(own) =
             &card.connection
             && connected
-            && last.as_ref().is_none_or(|(_, failed)| *failed)
         {
-            let verified = self
-                .sync_verified(&card.path, own)
-                .unwrap_or_else(|| "Uloženo, zatím neověřeno".to_owned());
-            info = info.push(self.small(verified, c.muted));
+            // Výsledek právě uloženého připojení říká zpráva níže; dvakrát to nezazní.
+            let noted = page
+                .note
+                .as_ref()
+                .is_some_and(|note| note.vault == card.path && !note.calendar);
+            let verified = match self.sync_verified(&card.path, own) {
+                _ if last.as_ref().is_some_and(|state| !state.bad) => None,
+                Some(verified) => Some(verified),
+                None if noted => None,
+                None => Some(crate::app::caldav::UNVERIFIED.to_owned()),
+            };
+            info = info.push(verified.map(|verified| self.small(verified, c.muted)));
+            let automatic = if own.interval == 0 {
+                "Synchronizuje se jen ručně.".to_owned()
+            } else if card.first {
+                "Automaticky začne až po první synchronizaci.".to_owned()
+            } else {
+                format!(
+                    "Synchronizuje se samo po {}.",
+                    samar_core::plural(
+                        usize::try_from(own.interval).unwrap_or(usize::MAX),
+                        "minutě",
+                        "minutách",
+                        "minutách"
+                    )
+                )
+            };
+            info = info.push(self.small(automatic, c.muted));
         }
         if card.open && connected {
             if !module_on {
@@ -1008,15 +1272,48 @@ impl Samar {
                     .wrap(),
                 );
             }
-            if let Some((status, failed)) = last {
+            let held = self.sync_held().0.len();
+            let waiting = crate::app::sync::waiting_deletes(held);
+            if let Some(state) = last {
+                let failed = state.bad;
+                let silent = failed && held > 0 && !state.full.contains(&waiting);
                 info = info.push(if failed {
-                    self.outcome_line(status, true)
+                    let line = self.outcome_line(state.full, true);
+                    // Technický důvod jen v bublině.
+                    match state.detail {
+                        Some(detail) => {
+                            self.with_bubble(line, format!("Podrobnosti: {detail}"), None)
+                        }
+                        None => line,
+                    }
                 } else {
-                    self.long_text(status, c.muted)
+                    // Čekající mazání je výzva, ne běžný stav.
+                    self.long_text(
+                        crate::app::sync::sentence_end(state.full),
+                        if state.asks { c.warning } else { c.muted },
+                    )
                 });
+                // Chyba běhu čekající mazání neschová: zůstává vedle ní.
+                if silent {
+                    info = info.push(self.long_text(format!("{waiting}."), c.warning));
+                }
+            }
+            // Mazání, které čeká na potvrzení: automatický běh se sám neptá.
+            if held > 0 {
+                info = info.push(self.stop_link(
+                    vault_stop("sync-ask", &card.path),
+                    "Potvrdit mazání…",
+                    true,
+                    Message::SyncAsk,
+                    "Ukázat, co by synchronizace smazala, a rozhodnout o tom".to_owned(),
+                ));
             }
         }
-        if let Some(note) = page.note.as_ref().filter(|note| note.vault == card.path) {
+        if let Some(note) = page
+            .note
+            .as_ref()
+            .filter(|note| note.vault == card.path && !note.calendar)
+        {
             info = info.push(self.outcome_line(note.text.clone(), note.bad));
         }
         if !disconnecting {
@@ -1109,7 +1406,8 @@ impl Samar {
                 "sync",
                 "Synchronizovat teď",
                 "Synchronizovat vault se serverem; první běh nejdřív ukáže plán".to_owned(),
-                true,
+                // Dokud první synchronizace neproběhla, je to další krok.
+                card.first,
                 (!self.sync_running()).then(|| msg(VaultsMessage::Sync)),
             );
         }
@@ -1144,15 +1442,6 @@ impl Samar {
                 "Změnit adresu, přihlášení a další údaje připojení".to_owned(),
                 false,
                 Some(msg(VaultsMessage::Connect(path()))),
-            );
-        }
-        if !card.missing {
-            add(
-                "settings",
-                "Nastavení vaultu",
-                "Ukázat a měnit volby tohoto vaultu".to_owned(),
-                false,
-                Some(msg(VaultsMessage::Show(path(), "general"))),
             );
         }
         let mut links: Vec<Element<'a, Message>> = Vec::new();
@@ -1232,27 +1521,7 @@ impl Samar {
         let error = self.form_error(form);
         let invalid = |field: FormField| error.as_ref().is_some_and(|e| e.field == Some(field));
         let switch = |on: bool, label: &'static str, change: fn(bool) -> FormEdit| {
-            let look = self.switch_style();
-            let look = if busy {
-                look.unavailable(style::color(c.border))
-            } else {
-                look
-            };
-            let mut switch = Switch::new(on, look, self.look.short());
-            if !busy {
-                switch = switch.on_toggle(move |on| edit(change(on)));
-            }
-            let switch = self.with_tip(
-                switch,
-                format!("{} „{label}“", if on { "Vypnout" } else { "Zapnout" }),
-            );
-            let switch = self.stop(
-                stop_id("form", label),
-                switch,
-                (!busy).then(|| edit(change(!on))),
-            );
-            let line = Length::Fixed(control_line(self.theme.font.size));
-            container(switch).center_y(line).into()
+            self.form_switch(on, label, change, busy)
         };
         let mut lines = vec![
             (
@@ -1395,6 +1664,37 @@ impl Samar {
         }
         rows.push(self.card_line(footer, false, 12.0));
         rows
+    }
+
+    /// Přepínač ve formuláři připojení; během ukládání (`busy`) je zašedlý.
+    fn form_switch<'a>(
+        &'a self,
+        on: bool,
+        label: &'static str,
+        change: fn(bool) -> FormEdit,
+        busy: bool,
+    ) -> Element<'a, Message> {
+        let look = self.switch_style();
+        let look = if busy {
+            look.unavailable(style::color(self.theme.colors.border))
+        } else {
+            look
+        };
+        let mut switch = Switch::new(on, look, self.look.short());
+        if !busy {
+            switch = switch.on_toggle(move |on| edit(change(on)));
+        }
+        let switch = self.with_tip(
+            switch,
+            format!("{} „{label}“", if on { "Vypnout" } else { "Zapnout" }),
+        );
+        let switch = self.stop(
+            stop_id("form", label),
+            switch,
+            (!busy).then(|| edit(change(!on))),
+        );
+        let line = Length::Fixed(control_line(self.theme.font.size));
+        container(switch).center_y(line).into()
     }
 
     /// Řádek formuláře: vlevo název a vysvětlení, vpravo (v úzkém sloupci pod nimi) prvek.
@@ -1631,6 +1931,11 @@ impl Samar {
             Prompt::ConfirmDisconnect { path } => Some((
                 format!("Odpojit vault „{}“ od WebDAV?", name_of(path)),
                 "Na serveru ani ve vaultu se nic nesmaže, přestane se jen synchronizovat. Uložené heslo vaultu se odstraní.",
+                "Odpojit",
+            )),
+            Prompt::ConfirmDisconnectCalendar { path } => Some((
+                format!("Odpojit kalendář od vaultu „{}“?", name_of(path)),
+                "V kalendáři ani v poznámkách se nic nesmaže, úkoly se jen přestanou synchronizovat. Uložené heslo kalendáře se odstraní.",
                 "Odpojit",
             )),
             _ => None,

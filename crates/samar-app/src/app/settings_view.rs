@@ -182,7 +182,7 @@ fn page_sentence(page: &str) -> &'static str {
         "appearance" => "Motiv, písma, barvy a pohyb rozhraní.",
         "editor" => "Jak se poznámky zobrazují a píšou.",
         "files" => "Kam se ukládají poznámky a přílohy a co se indexuje.",
-        VAULTS => "Známé vaulty a jejich synchronizace se serverem WebDAV.",
+        VAULTS => "Známé vaulty, synchronizace souborů a úkolů.",
         "keys" => "Klávesové zkratky akcí.",
         "about" => "Verze, licence a umístění souborů nastavení.",
         _ => "",
@@ -1799,6 +1799,9 @@ impl Samar {
                 }
                 if id == modules::SYNC {
                     rows.push(indent(self.sync_moved_line()));
+                }
+                if id == modules::CALDAV {
+                    rows.push(indent(self.calendar_moved_line()));
                 }
                 for setting in schema.iter().filter(|s| s.section == id) {
                     let option = self.option_row(window, setting, &window.scope, wide);

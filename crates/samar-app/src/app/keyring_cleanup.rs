@@ -167,7 +167,11 @@ impl Samar {
         let vaults: Vec<PathBuf> = self.leftover_vaults().collect();
         for vault in vaults {
             // Co teprve vzniká nebo se odpojuje, dořeší jeho vlastní práce.
-            if !self.sync_saving_for(&vault) && !self.sync_disconnecting(&vault) {
+            if !self.sync_saving_for(&vault)
+                && !self.sync_disconnecting(&vault)
+                && !self.caldav_saving_for(&vault)
+                && !self.caldav_disconnecting(&vault)
+            {
                 // Nespuštěný úklid zůstane zapamatovaný.
                 let _ = self.leftover_clean(&vault, false);
             }

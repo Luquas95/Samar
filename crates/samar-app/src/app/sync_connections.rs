@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use samar_core::settings::{Layers, Value, read_table, write_value};
+use samar_core::settings::{Layers, Value, read_table};
 use samar_core::sync_connections::{
     MAX_SYNC_INTERVAL, SyncConnection, SyncConnections, inside_remote, nested_remote,
     real_vault_path, same_remote, same_server,
@@ -202,7 +202,7 @@ impl SyncTestOutcome {
     }
 }
 
-const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i soubory by šly bez šifrování. Použij https://, nebo nešifrované spojení povol.";
+const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i soubory by šly bez šifrování. Použij https://, nebo níže zapni Povolit nešifrované http://.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SyncTestState {
@@ -576,30 +576,14 @@ impl Secret {
         }
     }
 
-    /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Heslo ze souboru se přesune do
-    /// klíčenky (a ze souboru zmizí), pokud klíčenka je; bez klíčenky se použije ze souboru.
+    /// Heslo pro běh; čeká na klíčenku, takže jen na pozadí. Čitelné heslo ze souboru se použije
+    /// tak, jak je: do klíčenky ho přesouvá jen uložení připojení ([`SavePlan::keep`]). Běh se
+    /// o přesun nepokouší, jinak by se klíčenka, která heslo nepřevzala, ptala při každém.
     pub(super) fn resolve(&self) -> Result<Option<String>, String> {
-        let _gate = keyring_gate();
-        if let Self::Plain { text, key, place } = self
-            && secrets::store(key, key, text).is_ok()
-        {
-            // Nepovede-li se zápis, heslo v souboru zůstane a zkusí se to příště.
-            let _ = match place {
-                Place::Config(file) => write_value(file, key, None),
-                Place::Connections { file, vault } => SyncConnections::update(file, |all| {
-                    all.edit(vault, |c| {
-                        let field = if key.starts_with(PASSWORD) {
-                            &mut c.password
-                        } else {
-                            &mut c.passphrase
-                        };
-                        if field.as_ref() == Some(text) {
-                            *field = None;
-                        }
-                    });
-                }),
-            };
+        if let Self::Plain { text, .. } = self {
+            return Ok(Some(text.clone()));
         }
+        let _gate = keyring_gate();
         self.peek()
     }
 }
@@ -1098,12 +1082,17 @@ impl Samar {
             self.sync_contact_forget(&vault);
         }
         let _ = self.sync_refresh();
-        match plain {
-            Some(file) => format!(
-                "Připojení uloženo. Heslo je čitelně v souboru {}.",
-                file.display()
-            ),
-            None => "Připojení uloženo.".to_owned(),
+        // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě; dvakrát to nezazní.
+        // Server tyhle údaje už někdy přijal (ověření, dřívější synchronizace)?
+        let known = self
+            .sync
+            .contacts
+            .get(&contact_key(&vault))
+            .is_some_and(|contact| contact.url == login.url && contact.user == login.user);
+        if known {
+            "Připojení uloženo.".to_owned()
+        } else {
+            format!("{}.", super::caldav::UNVERIFIED)
         }
     }
 
@@ -1452,8 +1441,10 @@ fn vault_keys(vault: &Path) -> Vec<String> {
 
 /// Klíče, na které odkazuje platné připojení vaultu; smazat se nesmí.
 pub(super) fn live_keys(all: &SyncConnections, vault: &Path) -> Vec<String> {
+    // Heslo připojeného kalendáře platí bez ohledu na připojení WebDAV.
+    let calendar = super::caldav::live_keys(all, vault);
     let Some(record) = all.get(vault).filter(|record| !record.disconnected) else {
-        return Vec::new();
+        return calendar.into_iter().collect();
     };
     let password = record
         .password
@@ -1461,7 +1452,11 @@ pub(super) fn live_keys(all: &SyncConnections, vault: &Path) -> Vec<String> {
         .then(|| secrets::vault_slot_key(PASSWORD, vault, record.password_slot));
     let passphrase = (record.encrypt && record.passphrase.is_none())
         .then(|| secrets::vault_slot_key(PASSPHRASE, vault, record.passphrase_slot));
-    password.into_iter().chain(passphrase).collect()
+    password
+        .into_iter()
+        .chain(passphrase)
+        .chain(calendar)
+        .collect()
 }
 
 /// Vlastní ověření (na vlákně pozadí).
@@ -1892,7 +1887,8 @@ pub(super) mod tests {
                 SyncConnectionState::Own(info) if info.password == SecretState::Plain
             ));
         }
-        // Klíčenka je zpátky: běh heslo přesune.
+        // Klíčenka je zpátky. Běh čitelné heslo jen použije: o přesun se nepokouší, klíčenka by
+        // se jinak ptala při každém.
         let tools = tempfile::tempdir().unwrap();
         let _tool = secrets::tests::fake_tool(tools.path());
         let Effective::Own(connection) = app.sync_effective(&vault).unwrap() else {
@@ -1903,6 +1899,18 @@ pub(super) mod tests {
             connection.password.resolve().unwrap().as_deref(),
             Some("tajne-heslo")
         );
+        assert!(
+            fs::read_to_string(place.file())
+                .unwrap()
+                .contains("tajne-heslo")
+        );
+        assert_eq!(password_of(&vault), None);
+        // Přesune ho až uložení připojení.
+        let unchanged = SyncForm {
+            password: None,
+            ..form("https://dav.example.com/a")
+        };
+        app.sync_connect(&vault, &unchanged).unwrap();
         assert!(
             !fs::read_to_string(place.file())
                 .unwrap()
@@ -1938,7 +1946,13 @@ pub(super) mod tests {
             assert!(matches!(saved(&mut app), Err(SaveError::NoKeyring(_))));
             assert!(!place.file().exists(), "bez souhlasu se nic nezapíše");
             app.sync_save(&vault, &fields, true).unwrap();
-            assert!(saved(&mut app).unwrap().contains("sync.toml"));
+            // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě, zpráva to neopakuje.
+            assert_eq!(saved(&mut app).unwrap(), "Uloženo, zatím neověřeno.");
+            assert!(
+                fs::read_to_string(place.file())
+                    .unwrap()
+                    .contains("password")
+            );
             // Další úprava se na čitelné heslo znovu neptá.
             fields.password = None;
             fields.interval = 5;
@@ -1948,7 +1962,7 @@ pub(super) mod tests {
         let tools = tempfile::tempdir().unwrap();
         let _tool = secrets::tests::fake_tool(tools.path());
         app.sync_save(&vault, &fields, false).unwrap();
-        assert_eq!(saved(&mut app).unwrap(), "Připojení uloženo.");
+        assert_eq!(saved(&mut app).unwrap(), "Uloženo, zatím neověřeno.");
         assert!(
             !fs::read_to_string(place.file())
                 .unwrap()

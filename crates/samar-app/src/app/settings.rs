@@ -408,6 +408,8 @@ pub(crate) enum After {
     CloseForm,
     /// Otevřít formulář připojení jiného vaultu.
     Connect(PathBuf),
+    /// Otevřít formulář připojení kalendáře pro úkoly.
+    ConnectCalendar(PathBuf),
     /// Přepnout „Platí pro“.
     Scope(Scope),
     /// Otevřít jiný vault.
@@ -423,7 +425,7 @@ pub(crate) enum After {
 /// Rozepsané údaje, které se neukládají samy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unsaved {
-    /// Formulář připojení WebDAV.
+    /// Formulář připojení (WebDAV nebo kalendář pro úkoly).
     Connection,
     /// Text TOML seznamové volby ([`BLOCKS`]).
     Block(&'static str),
@@ -447,7 +449,7 @@ impl Unsaved {
             ),
             Self::Connection => (
                 "Připojení není uložené".to_owned(),
-                "Údaje ve formuláři WebDAV se změnily a ještě se neuložily.",
+                "Údaje ve formuláři připojení se změnily a ještě se neuložily.",
             ),
             Self::Block(key) => (
                 format!("Seznam „{}“ není uložený", label(key)),
@@ -1142,7 +1144,10 @@ impl Samar {
         if form && self.vault_form_changed() {
             return Some(Unsaved::Connection);
         }
-        if matches!(next, After::CloseForm | After::Connect(_)) {
+        if matches!(
+            next,
+            After::CloseForm | After::Connect(_) | After::ConnectCalendar(_)
+        ) {
             return None;
         }
         BLOCKS.iter().find_map(|block| {
@@ -1239,6 +1244,9 @@ impl Samar {
             }
             After::CloseForm => self.drop_vault_form(),
             After::Connect(vault) => self.vaults_message(VaultsMessage::Connect(vault)),
+            After::ConnectCalendar(vault) => {
+                self.vaults_message(VaultsMessage::ConnectCalendar(vault));
+            }
             After::Scope(scope) => self.settings_message(SettingsMessage::Scope(scope)),
             After::Open(path) => return self.update(Message::OpenVault(path)),
             After::Create(path) => return self.update(Message::CreateVault(path)),

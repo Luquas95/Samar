@@ -81,6 +81,8 @@ pub struct Report {
     pub plan: Vec<Action>,
     /// Smazání, která čekají na potvrzení uživatele (příliš mnoho najednou); neproběhla.
     pub held_deletes: Vec<String>,
+    /// Která z čekajících smazání by smazala soubor v zařízení; ostatní by ho smazala na serveru.
+    pub held_local: Vec<String>,
     /// Kolik starých kopií se smazalo z `.samar/sync-trash`.
     pub trash_removed: usize,
 }
@@ -108,6 +110,9 @@ struct Entry {
 struct State {
     remote: String,
     files: BTreeMap<String, Entry>,
+    /// Mazání, která při minulém běhu čekala na potvrzení; čekají dál i pod limitem pojistky.
+    #[serde(default)]
+    held: Vec<String>,
 }
 
 fn sha(data: &[u8]) -> String {
@@ -194,7 +199,7 @@ fn synced_path(path: &str, settings: bool) -> bool {
 }
 
 /// Zapíše soubor atomicky (dočasný soubor a přejmenování).
-fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("Cesta nemá složku.")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let temp = dir.join(format!(
@@ -213,7 +218,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 /// Cesta souboru ve vaultu pro zápis: žádný existující předek ani cíl není symbolický odkaz.
-fn safe_local(root: &Path, relative: &str, settings: bool) -> Result<PathBuf, String> {
+pub(crate) fn safe_local(root: &Path, relative: &str, settings: bool) -> Result<PathBuf, String> {
     if !synced_path(relative, settings) {
         return Err(format!("Nebezpečná cesta „{relative}“."));
     }
@@ -621,6 +626,7 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         state = State {
             remote: options.remote_id.to_owned(),
             files: BTreeMap::new(),
+            held: Vec::new(),
         };
     }
     let mut report = Report::default();
@@ -701,11 +707,22 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
         .filter(|a| matches!(a, Action::DeleteLocal(_) | Action::DeleteRemote(_)))
         .map(Action::path)
         .collect();
-    let hold = deletes.len() > UNCONFIRMED_DELETES || deletes.len() * 4 > base_map.len();
+    let many = deletes.len() > UNCONFIRMED_DELETES || deletes.len() * 4 > base_map.len();
+    // Co jednou čekalo, čeká dál, i když počet klesne pod limit (uživatel část souborů
+    // zachránil nebo potvrdil): limit platí jen pro nově zjištěná mazání. Čekat přestane, až
+    // ho uživatel potvrdí nebo až pomine důvod (soubor se vrátí).
     let held: Vec<String> = deletes
         .iter()
-        .filter(|path| hold && !options.confirmed_deletes.iter().any(|c| c == *path))
+        .filter(|path| !options.confirmed_deletes.iter().any(|c| c == *path))
+        .filter(|path| many || state.held.iter().any(|h| h == *path))
         .map(|path| (*path).to_owned())
+        .collect();
+    report.held_local = actions
+        .iter()
+        .filter(|a| matches!(a, Action::DeleteLocal(_)))
+        .map(Action::path)
+        .filter(|path| held.iter().any(|h| h == path))
+        .map(str::to_owned)
         .collect();
     if options.dry_run {
         report.plan = actions;
@@ -737,6 +754,7 @@ pub fn sync(root: &Path, remote: &dyn Remote, options: &Options<'_>) -> Result<R
             .collect(),
         report,
     };
+    run.state.held.clone_from(&held);
     run.report.held_deletes = held;
     for action in actions {
         let path = action.path().to_owned();
@@ -1284,6 +1302,8 @@ mod tests {
         remote.files.lock().expect("zámek").clear();
         let report = run(dir.path(), &remote);
         assert_eq!((report.held_deletes.len(), report.deleted_local), (20, 0));
+        // Zpráva říká i směr: tahle smazání by proběhla v zařízení.
+        assert_eq!(report.held_local, report.held_deletes);
         assert_eq!(read(dir.path(), "n3.md"), "x");
         // Nic se nezapomnělo: další běh se ptá znovu.
         assert_eq!(run(dir.path(), &remote).held_deletes.len(), 20);
@@ -1321,6 +1341,61 @@ mod tests {
         }
         let report = run(dir.path(), &remote);
         assert_eq!((report.deleted_remote, report.held_deletes.len()), (0, 4));
+        // Soubory zmizely v zařízení: smazaly by se na serveru, ne tady.
+        assert!(report.held_local.is_empty());
+        assert!(remote.text("n4.md").is_some());
+    }
+
+    #[test]
+    fn the_rest_of_held_deletions_waits_even_below_the_threshold() {
+        let dir = tempfile::tempdir().expect("složka");
+        for i in 0..20 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
+        let remote = Fake::default();
+        run(dir.path(), &remote);
+        for i in 0..5 {
+            fs::remove_file(dir.path().join(format!("n{i}.md"))).expect("smazáno");
+        }
+        assert_eq!(run(dir.path(), &remote).held_deletes.len(), 5);
+        // Uživatel dotaz odloží a tři soubory vrátí: zbylá dvě smazání jsou pod limitem, ale
+        // souhlas nedostala, takže čekají dál.
+        for i in 0..3 {
+            write(dir.path(), &format!("n{i}.md"), "x");
+        }
+        let report = run(dir.path(), &remote);
+        assert_eq!(
+            (report.deleted_remote, report.held_deletes),
+            (0, vec!["n3.md".to_owned(), "n4.md".to_owned()])
+        );
+        assert!(remote.text("n3.md").is_some() && remote.text("n4.md").is_some());
+        // Potvrzení jednoho z nich nepustí druhé.
+        let confirmed = vec!["n3.md".to_owned()];
+        let report = sync(
+            dir.path(),
+            &remote,
+            &Options {
+                confirmed_deletes: &confirmed,
+                ..options(None, &[])
+            },
+        )
+        .expect("synchronizace");
+        assert_eq!(
+            (report.deleted_remote, report.held_deletes),
+            (1, vec!["n4.md".to_owned()])
+        );
+        assert_eq!(run(dir.path(), &remote).held_deletes.len(), 1);
+        // Nové jednotlivé smazání pod limitem proběhne bez ptaní, čekající čeká dál.
+        fs::remove_file(dir.path().join("n10.md")).expect("smazáno");
+        let report = run(dir.path(), &remote);
+        assert_eq!(
+            (report.deleted_remote, report.held_deletes),
+            (1, vec!["n4.md".to_owned()])
+        );
+        // Důvod pominul (soubor je zpátky): nic nečeká a nic se nesmaže.
+        write(dir.path(), "n4.md", "x");
+        let report = run(dir.path(), &remote);
+        assert!(report.held_deletes.is_empty() && report.deleted_remote == 0);
         assert!(remote.text("n4.md").is_some());
     }
 
