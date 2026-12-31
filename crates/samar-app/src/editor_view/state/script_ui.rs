@@ -25,16 +25,23 @@ use super::super::syntax::{
 use super::{CODE_INSET, Decor, EditorState, LINE_HEIGHT_FACTOR, TOC_PAD, Tone};
 use samar_render::math::measure;
 
-/// Barvy řad grafů (sedí k tmavému tématu).
-const PALETTE: [(u8, u8, u8); 7] = [
-    (0x00, 0xaa, 0x00),
+/// Počet barev řad grafu; další řady barvy opakují.
+pub const SERIES_COLORS: usize = 7;
+/// Odstíny dalších řad grafu. První řada má barvu zvýraznění motivu, ostatní se berou odsud
+/// a jejich světlost se doladí podle pozadí (`series_colors`).
+const HUES: [(u8, u8, u8); SERIES_COLORS] = [
     (0x61, 0xaf, 0xef),
     (0xe5, 0xc0, 0x7b),
     (0xc6, 0x78, 0xdd),
     (0xe0, 0x6c, 0x75),
     (0x56, 0xb6, 0xc2),
     (0xd1, 0x9a, 0x66),
+    (0x4c, 0xb0, 0x5a),
 ];
+/// Nejmenší kontrast barvy řady vůči pozadí (WCAG 1.4.11, grafické prvky).
+const SERIES_CONTRAST: f32 = 3.0;
+/// O kolik stupňů se musí odstín řady lišit od zvýraznění, aby se nepletl s první řadou.
+const HUE_GAP: f32 = 30.0;
 /// Nejvíc obrázků grafů v cache.
 const CHART_CACHE: usize = 64;
 
@@ -43,6 +50,8 @@ const CHART_CACHE: usize = 64;
 pub enum Paint {
     Tone(Tone, f32),
     Rgb(Color),
+    /// Barva řady grafu `index`; odvodí se z motivu při kreslení (`series_colors`).
+    Series(usize),
     /// Pozadí editoru s průhledností (podklad popisků nad mapou, čitelný v každém tématu).
     Background(f32),
 }
@@ -70,10 +79,87 @@ pub enum ScriptHit {
     },
 }
 
-/// Barva řady `index`.
-fn palette(index: usize) -> Color {
-    let (r, g, b) = PALETTE[index % PALETTE.len()];
-    Color::from_rgb8(r, g, b)
+/// Relativní jas barvy podle WCAG (0 = černá, 1 = bílá).
+fn luminance(color: Color) -> f32 {
+    let channel = |c: f32| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// Kontrastní poměr dvou barev podle WCAG (1 až 21).
+fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Odstín barvy ve stupních; `None` u šedé, která odstín nemá.
+fn hue(color: Color) -> Option<f32> {
+    let max = color.r.max(color.g).max(color.b);
+    let min = color.r.min(color.g).min(color.b);
+    let delta = max - min;
+    if delta < 0.08 {
+        return None;
+    }
+    let hue = if max == color.r {
+        ((color.g - color.b) / delta).rem_euclid(6.0)
+    } else if max == color.g {
+        (color.b - color.r) / delta + 2.0
+    } else {
+        (color.r - color.g) / delta + 4.0
+    };
+    Some(hue * 60.0)
+}
+
+/// Barvy řad grafu pro motiv: první je zvýraznění motivu, další mají odstíny z [`HUES`]
+/// ztmavené nebo zesvětlené tak, aby měly na pozadí motivu kontrast aspoň
+/// [`SERIES_CONTRAST`]. Odstíny blízké zvýraznění jdou až na konec, aby se nepletly s první řadou.
+pub fn series_colors(accent: Color, background: Color) -> [Color; SERIES_COLORS] {
+    let accent = Color { a: 1.0, ..accent };
+    let background = Color {
+        a: 1.0,
+        ..background
+    };
+    // Kam barvu posouvat: k černé na světlém pozadí, k bílé na tmavém.
+    let target = if contrast(background, Color::BLACK) >= contrast(background, Color::WHITE) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
+    let fit = |color: Color| {
+        let mut fitted = color;
+        let mut step = 0.0;
+        while contrast(fitted, background) < SERIES_CONTRAST && step < 1.0 {
+            step += 0.05;
+            fitted = Color::from_rgb(
+                color.r + (target.r - color.r) * step,
+                color.g + (target.g - color.g) * step,
+                color.b + (target.b - color.b) * step,
+            );
+        }
+        fitted
+    };
+    let near = |color: Color| match (hue(accent), hue(color)) {
+        (Some(a), Some(b)) => {
+            let gap = (a - b).abs();
+            gap.min(360.0 - gap) < HUE_GAP
+        }
+        _ => false,
+    };
+    let hues = HUES.map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    let rest = hues
+        .iter()
+        .filter(|c| !near(**c))
+        .chain(hues.iter().filter(|c| near(**c)));
+    let mut colors = [accent; SERIES_COLORS];
+    for (slot, color) in colors.iter_mut().skip(1).zip(rest) {
+        *slot = fit(*color);
+    }
+    colors
 }
 
 /// Barva z textu skriptu: `#rrggbb` nebo název tónu.
@@ -859,12 +945,11 @@ impl Layout<'_> {
         match kind {
             ChartKind::Pie => {
                 let size = CHART_HEIGHT.min(width);
-                let handle = self
-                    .state
-                    .chart_image(kind, labels, series, size, CHART_HEIGHT);
-                self.out.push(Decor::Picture {
+                self.out.push(Decor::Chart {
                     rect: Rectangle::new(Point::new(x, top), Size::new(size, CHART_HEIGHT)),
-                    handle,
+                    kind,
+                    labels: labels.to_vec(),
+                    series: series.to_vec(),
                 });
                 // Legenda vpravo: barva, popisek, hodnota a podíl.
                 let values = series.first().map(|s| s.values.as_slice()).unwrap_or(&[]);
@@ -877,7 +962,7 @@ impl Layout<'_> {
                             Point::new(legend, row + th * 0.25),
                             Size::new(th * 0.5, th * 0.5),
                         ),
-                        Paint::Rgb(palette(index)),
+                        Paint::Series(index),
                     );
                     let value = values.get(index).copied().unwrap_or(0.0);
                     let percent = if total > 0.0 {
@@ -899,13 +984,28 @@ impl Layout<'_> {
                 }
             }
             ChartKind::Bar | ChartKind::Line => {
-                let plot = width.min(720.0);
-                let handle = self
-                    .state
-                    .chart_image(kind, labels, series, plot, CHART_HEIGHT);
-                self.out.push(Decor::Picture {
+                // Názvy řad vpravo od grafu; místo na ně se ubere grafu, jinak by legenda
+                // v úzkém editoru vyjela za okraj.
+                let named: Vec<(usize, &Series)> = series
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| !s.name.is_empty())
+                    .collect();
+                let legend_width = if named.is_empty() {
+                    0.0
+                } else {
+                    let widest = named
+                        .iter()
+                        .map(|(_, s)| self.width(&s.name, false))
+                        .fold(0.0, f32::max);
+                    (widest + th * 1.6).min(width * 0.4)
+                };
+                let plot = (width - legend_width).clamp(1.0, 720.0);
+                self.out.push(Decor::Chart {
                     rect: Rectangle::new(Point::new(x, top), Size::new(plot, CHART_HEIGHT)),
-                    handle,
+                    kind,
+                    labels: labels.to_vec(),
+                    series: series.to_vec(),
                 });
                 // Osa na spodním řádku obrázku, tlumenou barvou tématu.
                 self.fill(
@@ -940,13 +1040,7 @@ impl Layout<'_> {
                         Align::Center,
                     );
                 }
-                // Názvy řad vpravo od grafu.
-                let named: Vec<(usize, &Series)> = series
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| !s.name.is_empty())
-                    .collect();
-                let legend = x + plot + th;
+                let legend = x + plot + th * 0.6;
                 for (row, (index, one)) in named.iter().enumerate() {
                     let top = top + row as f32 * th;
                     self.fill(
@@ -954,12 +1048,12 @@ impl Layout<'_> {
                             Point::new(legend, top + th * 0.25),
                             Size::new(th * 0.5, th * 0.5),
                         ),
-                        Paint::Rgb(palette(*index)),
+                        Paint::Series(*index),
                     );
                     self.text(
                         Rectangle::new(
                             Point::new(legend + th * 0.8, top),
-                            Size::new((x + width - legend - th).max(0.0), th),
+                            Size::new((x + width - legend - th * 0.8).max(0.0), th),
                         ),
                         &one.name,
                         Tone::Normal,
@@ -981,14 +1075,16 @@ fn format_number(value: f64) -> String {
     }
 }
 
-/// Obrázek grafu (průhledné pozadí, osa a sloupce, čáry nebo výseče).
+/// Obrázek grafu (průhledné pozadí, sloupce, čáry nebo výseče) v barvách řad `colors`.
 fn render_chart(
     kind: ChartKind,
     labels: &[String],
     series: &[Series],
     width: u32,
     height: u32,
+    colors: &[Color; SERIES_COLORS],
 ) -> Handle {
+    let palette = |index: usize| colors[index % SERIES_COLORS];
     use tiny_skia::{FillRule, Paint as Brush, PathBuilder, Pixmap, Rect, Stroke, Transform};
     let Some(mut pixmap) = Pixmap::new(width.max(1), height.max(1)) else {
         return Handle::from_rgba(1, 1, vec![0, 0, 0, 0]);
@@ -1190,14 +1286,15 @@ impl EditorState {
         true
     }
 
-    /// Obrázek grafu dané velikosti (z cache).
-    fn chart_image(
+    /// Obrázek grafu dané velikosti v barvách řad `colors` (z cache).
+    pub fn chart_image(
         &self,
         kind: ChartKind,
         labels: &[String],
         series: &[Series],
         width: f32,
         height: f32,
+        colors: &[Color; SERIES_COLORS],
     ) -> Handle {
         let (w, h) = (
             width.max(1.0).round() as u32,
@@ -1206,11 +1303,13 @@ impl EditorState {
         let mut hasher = DefaultHasher::new();
         format!("{kind:?}{labels:?}{series:?}").hash(&mut hasher);
         (w, h).hash(&mut hasher);
+        // Barvy patří do klíče: po změně motivu se graf vykreslí znovu.
+        colors.map(Color::into_rgba8).hash(&mut hasher);
         let key = hasher.finish();
         if let Some(handle) = self.charts.borrow().get(&key) {
             return handle.clone();
         }
-        let handle = render_chart(kind, labels, series, w, h);
+        let handle = render_chart(kind, labels, series, w, h, colors);
         let mut charts = self.charts.borrow_mut();
         if charts.len() >= CHART_CACHE {
             charts.clear();
@@ -1299,17 +1398,114 @@ mod tests {
             values: vec![1.0, 3.0],
         }];
         let labels = ["a".to_owned(), "b".to_owned()];
+        // První řada má barvu zvýraznění motivu, ať je jakákoli (#358).
+        let accent = Color::from_rgb8(0x12, 0x34, 0xc8);
+        let colors = series_colors(accent, Color::WHITE);
         for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Pie] {
-            let handle = render_chart(kind, &labels, &series, 100, 80);
+            let handle = render_chart(kind, &labels, &series, 100, 80, &colors);
             let Handle::Rgba { pixels, .. } = &handle else {
                 panic!("{handle:?}");
             };
-            let green = pixels
+            let drawn = pixels
                 .chunks(4)
-                .filter(|p| p[1] == 0xaa && p[0] == 0 && p[3] == 255)
+                .filter(|p| p[..] == [0x12, 0x34, 0xc8, 255])
                 .count();
-            assert!(green > 20, "{kind:?}: {green}");
+            assert!(drawn > 20, "{kind:?}: {drawn}");
         }
+    }
+
+    #[test]
+    fn series_colors_follow_the_theme() {
+        let light = Color::from_rgb8(0xfa, 0xfa, 0xf7);
+        let dark = Color::from_rgb8(0x1e, 0x1e, 0x22);
+        for (accent, background) in [
+            (Color::from_rgb8(0x1a, 0x7f, 0x37), light),
+            (Color::from_rgb8(0x00, 0xaa, 0x00), dark),
+            (Color::from_rgb8(0x2f, 0x6f, 0xd0), light),
+            (Color::from_rgb8(0x80, 0x80, 0x80), dark),
+        ] {
+            let colors = series_colors(accent, background);
+            assert_eq!(colors[0], accent);
+            for (index, color) in colors.iter().enumerate().skip(1) {
+                assert!(
+                    contrast(*color, background) >= SERIES_CONTRAST,
+                    "řada {index} na {background:?}: {color:?}"
+                );
+            }
+            // Žádné dvě řady nemají stejnou barvu.
+            for (index, color) in colors.iter().enumerate() {
+                assert!(!colors[..index].contains(color), "{colors:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hues_close_to_the_accent_come_last() {
+        // Modré zvýraznění: modrá a tyrkysová řada by se pletly s první, jdou na konec.
+        let accent = Color::from_rgb8(0x40, 0xa0, 0xe8);
+        let colors = series_colors(accent, Color::from_rgb8(0x1e, 0x1e, 0x22));
+        let gap = |color: Color| {
+            let gap = (hue(accent).unwrap_or(0.0) - hue(color).unwrap_or(0.0)).abs();
+            gap.min(360.0 - gap)
+        };
+        assert!(gap(colors[1]) >= HUE_GAP, "{:?}", colors[1]);
+        assert!(gap(colors[SERIES_COLORS - 1]) < HUE_GAP, "{colors:?}");
+    }
+
+    #[test]
+    fn the_chart_is_drawn_at_paint_time_in_theme_colors() {
+        let series = [Series {
+            name: "řada".to_owned(),
+            values: vec![1.0, 3.0],
+        }];
+        let labels = ["a".to_owned(), "b".to_owned()];
+        let state = EditorState::new("", iced::Font::MONOSPACE, 14.0);
+        let mut out = Vec::new();
+        let mut layout = Layout {
+            state: &state,
+            out: &mut out,
+            line: 0,
+            th: 20.0,
+        };
+        layout.chart(ChartKind::Bar, "", &labels, &series, 0.0, 0.0, 400.0);
+        // Rozvržení barvy nezná: graf i legenda nesou jen odkaz na řadu.
+        assert!(out.iter().any(|d| matches!(d, Decor::Chart { .. })));
+        assert!(out.iter().any(|d| matches!(
+            d,
+            Decor::Fill {
+                paint: Paint::Series(0),
+                ..
+            }
+        )));
+        assert!(!out.iter().any(|d| matches!(
+            d,
+            Decor::Fill {
+                paint: Paint::Rgb(_),
+                ..
+            }
+        )));
+        // Legenda se vejde do šířky bloku: místo na ni se ubralo grafu.
+        for decor in &out {
+            let rect = match decor {
+                Decor::Chart { rect, .. } | Decor::Fill { rect, .. } | Decor::Text { rect, .. } => {
+                    rect
+                }
+                _ => continue,
+            };
+            assert!(rect.x + rect.width <= 400.5, "{decor:?}");
+        }
+        assert!(out.iter().any(|d| matches!(
+            d,
+            Decor::Chart { rect, .. } if rect.width < 400.0
+        )));
+        // Jiný motiv = jiný obrázek, stejný motiv = obrázek z cache.
+        let light = series_colors(Color::from_rgb8(0x1a, 0x7f, 0x37), Color::WHITE);
+        let dark = series_colors(Color::from_rgb8(0x00, 0xaa, 0x00), Color::BLACK);
+        let first = state.chart_image(ChartKind::Bar, &labels, &series, 100.0, 80.0, &light);
+        let again = state.chart_image(ChartKind::Bar, &labels, &series, 100.0, 80.0, &light);
+        let other = state.chart_image(ChartKind::Bar, &labels, &series, 100.0, 80.0, &dark);
+        assert_eq!(first, again);
+        assert_ne!(first, other);
     }
 
     #[test]
@@ -1320,7 +1516,8 @@ mod tests {
         }];
         let labels = ["a".to_owned(), "b".to_owned()];
         // Obrázek grafu osu nemá: barva natvrdo by neseděla ke každému tématu…
-        let handle = render_chart(ChartKind::Bar, &labels, &series, 100, 80);
+        let colors = series_colors(Color::from_rgb8(0x00, 0xaa, 0x00), Color::BLACK);
+        let handle = render_chart(ChartKind::Bar, &labels, &series, 100, 80, &colors);
         let Handle::Rgba { pixels, .. } = &handle else {
             panic!("{handle:?}");
         };

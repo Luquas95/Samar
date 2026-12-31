@@ -28,7 +28,7 @@ mod embed_preview;
 mod script_ui;
 
 use super::syntax::{EMBED_INSET, EMBED_PAD, Env, QueryRow, Styler, SyntaxColors, TablePart};
-pub use script_ui::{Align, Paint, ScriptHit};
+pub use script_ui::{Align, Paint, SERIES_COLORS, ScriptHit, series_colors};
 
 /// Výška řádku jako násobek velikosti písma.
 pub(crate) const LINE_HEIGHT_FACTOR: f32 = 1.4;
@@ -267,7 +267,15 @@ pub enum Decor {
         /// Velikost písma, při které se diagram sází.
         size: f32,
     },
-    /// Obrázek: graf ze skriptu nebo obrázek uprostřed řádku (UX-08).
+    /// Graf ze skriptu: obrázek se vykreslí při kreslení v barvách řad odvozených z motivu
+    /// (`script_ui::series_colors`).
+    Chart {
+        rect: Rectangle,
+        kind: samar_script::ChartKind,
+        labels: Vec<String>,
+        series: Vec<samar_script::Series>,
+    },
+    /// Obrázek uprostřed řádku (UX-08) nebo podklad mapy.
     Picture {
         rect: Rectangle,
         handle: iced::widget::image::Handle,

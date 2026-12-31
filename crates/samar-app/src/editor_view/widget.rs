@@ -20,7 +20,10 @@ use samar_core::EditorMode;
 use samar_md::StatusKind;
 
 use super::links::HoverLink;
-use super::state::{Action, Align, Decor, EditorState, Motion, Paint, ScriptHit, TaskRect, Tone};
+use super::state::{
+    Action, Align, Decor, EditorState, Motion, Paint, SERIES_COLORS, ScriptHit, TaskRect, Tone,
+    series_colors,
+};
 
 /// Účel vstupu, kterým si editor říká o klávesnici. Na Androidu jím kopie winitu pozná pole, které
 /// umí rozepsané slovo (preedit) samo; ostatním polím posílá rozepsaný text rovnou jako hotový.
@@ -61,6 +64,11 @@ impl Colors {
             Tone::Warning => self.warning,
             Tone::Error => self.error,
         }
+    }
+
+    /// Barvy řad grafu: první je zvýraznění motivu, další mají kontrast vůči pozadí.
+    fn series(&self) -> [Color; SERIES_COLORS] {
+        series_colors(self.task, self.background)
     }
 }
 
@@ -860,6 +868,7 @@ impl<Message> EditorWidget<'_, Message> {
                         color
                     }
                     Paint::Rgb(color) => color,
+                    Paint::Series(index) => self.colors.series()[index % SERIES_COLORS],
                     Paint::Background(alpha) => {
                         let mut color = self.colors.background;
                         color.a *= alpha;
@@ -877,6 +886,22 @@ impl<Message> EditorWidget<'_, Message> {
                     },
                     Background::Color(color),
                 );
+            }
+            Decor::Chart {
+                rect,
+                kind,
+                labels,
+                series,
+            } => {
+                let handle = self.state.chart_image(
+                    kind,
+                    &labels,
+                    &series,
+                    rect.width,
+                    rect.height,
+                    &self.colors.series(),
+                );
+                renderer.draw_image(Image::new(handle), rect + offset, bounds);
             }
             Decor::Picture { rect, handle } => {
                 renderer.draw_image(Image::new(handle), rect + offset, bounds);
