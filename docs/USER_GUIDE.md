@@ -308,6 +308,8 @@ Skript běží v QuickJS bez sítě a bez disku mimo vault, s limitem času a pa
   (příkaz palety), `console.log()`;
 - `ui.text`, `ui.header`, `ui.list`, `ui.table`, `ui.card`, `ui.grid`, `ui.link`, `ui.progress`,
   `ui.heatmap`, `ui.chart` (sloupcový, čárový, koláčový), `ui.input` a `ui.button`.
+  Graf se barví podle motivu: první řada má barvu zvýraznění, další řady mají odstíny
+  čitelné na světlém i tmavém pozadí.
 
 Sdílené moduly jdou importovat z `.samar/scripts/`.
 
