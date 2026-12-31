@@ -130,6 +130,10 @@ struct State {
     /// ubude pod práh pojistky: bez souhlasu se neprovede ani zbytek.
     #[serde(default)]
     held: Vec<String>,
+    /// Čekající změny jen ruší úkoly v poznámkách (ve službě se nic nemaže); pro text po
+    /// spuštění aplikace, než proběhne další běh.
+    #[serde(default)]
+    held_cancels: bool,
 }
 
 /// Úkol nalezený v poznámce.
@@ -204,12 +208,13 @@ fn load(root: &Path, remote: &str) -> State {
 }
 
 /// Co o minulých bězích říká stavový soubor vaultu: kdy se naposledy zapsal a kolik mazání
-/// v něm čeká na potvrzení. `None` = vault se ještě nesynchronizoval.
-pub fn earlier(root: &Path) -> Option<(std::time::SystemTime, usize)> {
+/// v něm čeká na potvrzení a jestli jen ruší úkoly v poznámkách. `None` = vault se ještě
+/// nesynchronizoval.
+pub fn earlier(root: &Path) -> Option<(std::time::SystemTime, usize, bool)> {
     let path = root.join(STATE_FILE);
     let at = fs::metadata(&path).ok()?.modified().ok()?;
     let state: State = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    Some((at, state.held.len()))
+    Some((at, state.held.len(), state.held_cancels))
 }
 
 fn save(root: &Path, state: &State) -> Result<(), String> {
@@ -734,6 +739,7 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
     let hold = !waiting.is_empty();
     if !options.dry_run {
         state.held.clone_from(&unconfirmed);
+        state.held_cancels = hold && waiting.iter().all(|held| held.local);
     }
     run.report.held_deletes = waiting;
 
@@ -1729,10 +1735,16 @@ mod tests {
         assert_eq!(earlier(vault.dir.path()), None);
         let calendar = Fake::new();
         vault.sync(&calendar);
-        assert_eq!(earlier(vault.dir.path()).map(|(_, held)| held), Some(0));
+        assert_eq!(
+            earlier(vault.dir.path()).map(|(_, held, cancels)| (held, cancels)),
+            Some((0, false))
+        );
         vault.write("Plan.md", "- [ ] \u{da}kol 6 📅 2027-01-06\n");
         vault.sync(&calendar);
-        assert_eq!(earlier(vault.dir.path()).map(|(_, held)| held), Some(5));
+        assert_eq!(
+            earlier(vault.dir.path()).map(|(_, held, cancels)| (held, cancels)),
+            Some((5, false))
+        );
     }
 
     #[test]

@@ -590,9 +590,11 @@ Po změně serveru nebo uživatele se heslo zadává znovu.
   Změní-li se stejné pole na obou stranách, vyhraje novější změna a dosavadní verze poznámky se
   uloží do historie verzí (je-li modul Historie zapnutý). Stavový řádek ukáže počet („2
   konflikty“, v souhrnu vždy první); karta vaultu a bublina stavu pod nadpisem „Konflikty
-  z 14:05“ jmenují úkol a zahozenou hodnotu, např. „Objednat revizi: ponechán termín 2027-02-01
-  z poznámky, z kalendáře zahozen 2027-03-01“ (nejvýš pět, zbytek počtem). Seznam zůstává i po dalších bězích, dokud ho nenahradí další konflikt nebo
-  dokud kalendář neodpojíš.
+  z 14:05“ jmenují úkol a zahozenou hodnotu, např. „Objednat revizi: ponechán termín
+  „2027-02-01“ z poznámky, z kalendáře zahozen „2027-03-01“.“ (nejvýš pět, zbytek počtem). Seznam
+  zůstává i po dalších bězích, dokud ho nenahradí další konflikt nebo dokud kalendář neodpojíš.
+  Mazání, které čeká na potvrzení, čeká i po novém spuštění aplikace: karta ukáže čas poslední
+  synchronizace a odkaz na dotaz.
 - **Úprava a odpojení:** „Upravit připojení“ a „Odpojit“ v části „Úkoly v kalendáři“. Odpojení
   odstraní připojení a uložené heslo; úkoly v poznámkách i ve službě zůstanou.
 

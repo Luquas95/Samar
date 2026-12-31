@@ -246,7 +246,7 @@ pub(crate) struct CalDavState {
     held: Vec<HeldDelete>,
     /// Co o minulých bězích říká stavový soubor vaultu (čas posledního běhu, počet čekajících
     /// mazání). Platí, dokud v tomto spuštění aplikace žádný běh neskončil.
-    earlier: Option<(String, usize)>,
+    earlier: Option<(String, usize, bool)>,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
     /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
@@ -277,6 +277,16 @@ fn only_cancels(held: &[HeldDelete]) -> bool {
 fn waiting_tasks(held: &[HeldDelete]) -> String {
     let text = waiting_deletes(held.len());
     if only_cancels(held) {
+        text.replace("smazání", "zrušení")
+    } else {
+        text
+    }
+}
+
+/// Totéž pro stav ze stavového souboru, kde se ví jen počet a druh změny.
+fn waiting_earlier(count: usize, cancels: bool) -> String {
+    let text = waiting_deletes(count);
+    if cancels {
         text.replace("smazání", "zrušení")
     } else {
         text
@@ -560,7 +570,8 @@ fn conflict_line(conflict: &Conflict) -> String {
     };
     let value = |value: &str| match value.trim() {
         "" => "(prázdné)".to_owned(),
-        value => value.to_owned(),
+        // V uvozovkách, aby hodnota nesplynula s větou kolem.
+        value => format!("„{value}“"),
     };
     let (kept_from, dropped_from) = if conflict.note_won {
         ("z poznámky", "z kalendáře")
@@ -572,7 +583,7 @@ fn conflict_line(conflict: &Conflict) -> String {
         name => name,
     };
     format!(
-        "{name}: ponechán{ending} {} {} {kept_from}, {dropped_from} zahozen{ending} {}",
+        "{name}: ponechán{ending} {} {} {kept_from}, {dropped_from} zahozen{ending} {}.",
         conflict.field,
         value(&conflict.kept),
         value(&conflict.dropped)
@@ -1106,9 +1117,9 @@ impl Samar {
         }
         if (other_vault || self.caldav.url != url) && self.caldav.last.is_none() {
             self.caldav.earlier = match (&root, &url) {
-                (Some(root), Some(_)) => engine::earlier(root).and_then(|(at, held)| {
+                (Some(root), Some(_)) => engine::earlier(root).and_then(|(at, held, cancels)| {
                     let at = crate::clock::local(jiff::Timestamp::try_from(at).ok()?);
-                    Some((at.strftime("%-d. %-m. v %H:%M").to_string(), held))
+                    Some((at.strftime("%-d. %-m. v %H:%M").to_string(), held, cancels))
                 }),
                 _ => None,
             };
@@ -1223,11 +1234,14 @@ impl Samar {
             }
             // Po spuštění aplikace: mazání, které čekalo minule, čeká dál a je to vidět.
             None => match &self.caldav.earlier {
-                Some((at, held)) if *held > 0 => Some(Status {
-                    asks: true,
-                    full: format!("Poslední synchronizace {at}: {}.", waiting_deletes(*held)),
-                    ..Status::plain(&format!("Úkoly: {}", waiting_deletes(*held)))
-                }),
+                Some((at, held, cancels)) if *held > 0 => {
+                    let waiting = waiting_earlier(*held, *cancels);
+                    Some(Status {
+                        asks: true,
+                        full: format!("Poslední synchronizace {at}: {waiting}."),
+                        ..Status::plain(&format!("Úkoly: {waiting}"))
+                    })
+                }
                 _ => None,
             },
         }
@@ -1237,7 +1251,7 @@ impl Samar {
     /// žádný běh neskončil).
     pub(super) fn caldav_earlier(&self) -> Option<&str> {
         match (&self.caldav.last, &self.caldav.earlier) {
-            (None, Some((at, _))) => Some(at),
+            (None, Some((at, ..))) => Some(at),
             _ => None,
         }
     }
@@ -1245,14 +1259,18 @@ impl Samar {
     /// Věta o čekajícím mazání pro kartu vaultu.
     pub(super) fn caldav_waiting_text(&self) -> String {
         match self.caldav_held() {
-            [] => waiting_deletes(self.caldav_held_earlier()),
+            [] => waiting_earlier(self.caldav_held_earlier(), self.caldav_cancels_earlier()),
             held => waiting_tasks(held),
         }
     }
 
     /// Odkaz, který čekající dotaz otevře: jmenuje se podle toho, co dotaz udělá.
     pub(super) fn caldav_ask_label(&self) -> &'static str {
-        if only_cancels(self.caldav_held()) {
+        let cancels = match self.caldav_held() {
+            [] => self.caldav_held_earlier() > 0 && self.caldav_cancels_earlier(),
+            held => only_cancels(held),
+        };
+        if cancels {
             "Potvrdit zrušení…"
         } else {
             "Potvrdit mazání…"
@@ -1262,9 +1280,14 @@ impl Samar {
     /// Kolik mazání čeká podle stavového souboru, když o nich tohle spuštění ještě neví.
     fn caldav_held_earlier(&self) -> usize {
         match (&self.caldav.last, &self.caldav.earlier) {
-            (None, Some((_, held))) if self.caldav.held.is_empty() => *held,
+            (None, Some((_, held, _))) if self.caldav.held.is_empty() => *held,
             _ => 0,
         }
+    }
+
+    /// Čekající změny ze stavového souboru jen ruší úkoly v poznámkách.
+    fn caldav_cancels_earlier(&self) -> bool {
+        matches!(&self.caldav.earlier, Some((_, _, true)))
     }
 
     /// Pro testy rozhraní: poslední běh skončil s tímto výsledkem.
@@ -2143,13 +2166,13 @@ mod tests {
     fn a_conflict_names_the_task_and_the_dropped_value_and_stays_until_the_next_one() {
         assert_eq!(
             conflict_line(&conflict("Objednat revizi", true)),
-            "Objednat revizi: ponechán termín 2027-02-01 z poznámky, z kalendáře zahozen \
-             2027-03-01"
+            "Objednat revizi: ponechán termín „2027-02-01“ z poznámky, z kalendáře zahozen \
+             „2027-03-01“."
         );
         assert_eq!(
             conflict_line(&conflict("Objednat revizi", false)),
-            "Objednat revizi: ponechán termín 2027-02-01 z kalendáře, z poznámky zahozen \
-             2027-03-01"
+            "Objednat revizi: ponechán termín „2027-02-01“ z kalendáře, z poznámky zahozen \
+             „2027-03-01“."
         );
         // Rod příčestí podle údaje; chybějící hodnota a název se řeknou neutrálně.
         let priority = Conflict {
@@ -2161,7 +2184,7 @@ mod tests {
         };
         assert_eq!(
             conflict_line(&priority),
-            "(bez názvu): ponechána priorita vysoká z poznámky, z kalendáře zahozena (prázdné)"
+            "(bez názvu): ponechána priorita „vysoká“ z poznámky, z kalendáře zahozena (prázdné)."
         );
         let many = vec![conflict("Úkol", true); 7];
         let lines = conflict_lines(&many);
@@ -2297,7 +2320,7 @@ mod tests {
         assert!(state.full.contains("12 nahráno"), "{}", state.full);
         // Po spuštění aplikace je čekající mazání ze stavového souboru vidět, dokud neskončí běh.
         app.caldav.last = None;
-        app.caldav.earlier = Some(("1. 1. v 10:00".to_owned(), 2));
+        app.caldav.earlier = Some(("1. 1. v 10:00".to_owned(), 2, false));
         let (shown, state) = label(&app);
         assert_eq!(shown, "Úkoly: 2 smazání čekají na potvrzení");
         assert!(
@@ -2308,6 +2331,10 @@ mod tests {
         );
         assert_eq!(app.caldav_deletes_waiting(), 2);
         assert_eq!(app.caldav_earlier(), Some("1. 1. v 10:00"));
+        // Když by se jen rušily úkoly v poznámkách, mluví se o zrušení jako za běhu.
+        app.caldav.earlier = Some(("1. 1. v 10:00".to_owned(), 2, true));
+        assert_eq!(label(&app).0, "Úkoly: 2 zrušení čekají na potvrzení");
+        assert_eq!(app.caldav_ask_label(), "Potvrdit zrušení…");
         // Čekající mazání je krátká výzva, na kterou jde kliknout.
         let report = Report {
             held_deletes: vec![
