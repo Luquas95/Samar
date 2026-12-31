@@ -108,7 +108,7 @@
     <string name="caldav_problem_no_vault">Není otevřený vault.</string>
     <string name="caldav_problem_no_url">Zadej adresu kalendáře, účtu nebo serveru.</string>
     <string name="caldav_problem_bad_url">Adresa musí začínat https://.</string>
-    <string name="caldav_problem_http">Adresa začíná http://, heslo i úkoly by šly bez šifrování. Použij https://, nebo níže zapni Povolit nešifrované http://.</string>
+    <string name="caldav_problem_http">Adresa začíná http://, heslo i úkoly by šly bez šifrování. Použij https://, nebo zapni přepínač Povolit nešifrované http://.</string>
     <string name="caldav_problem_no_user">Zadej uživatele.</string>
     <string name="caldav_problem_no_password">Zadej heslo.</string>
     <string name="caldav_problem_password_again">Server nebo uživatel se změnil, zadej heslo znovu.</string>
