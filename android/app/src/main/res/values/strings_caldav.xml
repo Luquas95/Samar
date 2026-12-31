@@ -113,4 +113,5 @@
     <string name="caldav_problem_no_password">Zadej heslo.</string>
     <string name="caldav_problem_password_again">Server nebo uživatel se změnil, zadej heslo znovu.</string>
     <string name="caldav_discard_text">Změny v připojení kalendáře se neuloží.</string>
+    <string name="settings_modules_confirm_caldav">Kalendář je připojený. Po vypnutí modulu tu synchronizaci úkolů nepůjde spustit ani změnit a na pozadí se zastaví. Připojení zůstane uložené a po zapnutí modulu se synchronizace na pozadí podle nastavení obnoví.</string>
 </resources>

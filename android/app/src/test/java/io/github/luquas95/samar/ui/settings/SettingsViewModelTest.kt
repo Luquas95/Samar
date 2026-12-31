@@ -286,6 +286,22 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun turningOffTheCalendarModuleWithAConnectedCalendarAsksFirst() =
+        runTest {
+            var connected = true
+            val model = SettingsViewModel(MutableStateFlow(FakeSettingsBackend()), calDavConnected = { connected })
+            model.toggleModule(ModuleIds.CALDAV, false)
+            assertEquals(ModuleIds.CALDAV, model.state.value.confirm?.id)
+            assertEquals(true, model.state.value.confirm?.connected)
+            model.dismissConfirm()
+
+            // Bez připojeného kalendáře se neptá.
+            connected = false
+            model.toggleModule(ModuleIds.CALDAV, false)
+            assertNull(model.state.value.confirm)
+        }
+
+    @Test
     fun turningOffConnectedSyncAsksFirst() =
         runTest {
             val backend = FakeSettingsBackend()

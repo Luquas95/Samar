@@ -136,6 +136,9 @@ internal fun settingsViewModel(owner: ViewModelStoreOwner, initialSection: Strin
                         app.vaultManager.current.map { vault -> vault?.let { VaultSettingsBackend(it, app.vaultManager) } },
                         initialSection,
                         syncConnected = { SyncServices.get(app).config.load().url.isNotBlank() },
+                        calDavConnected = {
+                            app.vaultManager.current.value?.root?.let { SyncServices.get(app).caldav.config.load(it) } != null
+                        },
                     )
                 }
             },
@@ -289,7 +292,9 @@ private fun SettingsScreen(state: SettingsUiState, device: DeviceValues, actions
             title = { Text(stringResource(R.string.settings_modules_confirm_title, confirm.name)) },
             text = {
                 Text(
-                    if (confirm.connected) {
+                    if (confirm.connected && confirm.id == ModuleIds.CALDAV) {
+                        stringResource(R.string.settings_modules_confirm_caldav)
+                    } else if (confirm.connected) {
                         stringResource(R.string.settings_modules_confirm_sync)
                     } else {
                         stringResource(R.string.settings_modules_confirm_text, confirm.dependents.joinToString(", "))
