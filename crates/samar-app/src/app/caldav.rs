@@ -34,6 +34,7 @@ use samar_template::{DEFAULT_INBOX, TaskPlaces as Places};
 pub(crate) const PASSWORD: &str = "caldav.password";
 
 /// Stav synchronizace úkolů ve vaultu.
+#[cfg(test)]
 const STATE_FILE: &str = ".samar/caldav-state.json";
 
 /// Hláška, když vault nemá připojený kalendář.
