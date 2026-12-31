@@ -534,6 +534,116 @@ fn yes() -> bool {
     true
 }
 
+/// Požadavek `caldavRun()` (JSON z Kotlinu).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavRequest {
+    /// Adresa kalendáře pro úkoly (`https://…`).
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    #[serde(default)]
+    pub allow_http: bool,
+    /// Mazání potvrzená uživatelem (`href` z `heldDeletes` minulého běhu).
+    #[serde(default)]
+    pub confirmed_deletes: Vec<String>,
+    /// Uživatel potvrdil plán první synchronizace (jinak první běh jen ukáže plán).
+    #[serde(default)]
+    pub first_approved: bool,
+    /// Jen spočítat, co by se stalo.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Místní čas zařízení `YYYY-MM-DDTHH:MM:SS` (dnešní datum, čas do šablony a historie).
+    pub now: String,
+}
+
+/// Požadavek `caldavDiscover()` a `caldavCheck()` (JSON z Kotlinu).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavLogin {
+    /// Adresa kalendáře, účtu nebo serveru.
+    pub url: String,
+    pub user: String,
+    pub password: String,
+    #[serde(default)]
+    pub allow_http: bool,
+}
+
+/// Kalendář pro úkoly nalezený na serveru.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavCollectionDto {
+    pub url: String,
+    pub name: String,
+}
+
+/// `caldavCheck()`: výsledek ověření adresy a přihlášení.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavCheckDto {
+    pub ok: bool,
+    /// `ok`, `bad-login`, `not-tasks`, `missing`, `unreachable`, `unexpected`.
+    pub kind: String,
+    /// Věta pro uživatele.
+    pub message: String,
+}
+
+/// Mazání úkolu, které čeká na potvrzení.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavHeldDto {
+    /// Poslat zpět v `confirmedDeletes`.
+    pub href: String,
+    /// Název úkolu.
+    pub summary: String,
+    /// `true` = úkol se v poznámce označí jako zrušený, `false` = položka se smaže v kalendáři.
+    pub local: bool,
+}
+
+/// Pole změněné na obou stranách: co zůstalo a co se zahodilo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavConflictDto {
+    pub summary: String,
+    /// Česky: „termín“, „název“, „priorita“…
+    pub field: String,
+    pub kept: String,
+    pub dropped: String,
+    /// Zůstala hodnota z poznámky (jinak z kalendáře).
+    pub note_won: bool,
+}
+
+/// `caldavRun()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavReportDto {
+    /// Běh byl jen plán (první synchronizace bez potvrzení nebo `dryRun`).
+    pub dry_run: bool,
+    /// Je to první synchronizace s tímto kalendářem.
+    pub first_run: bool,
+    pub uploaded: usize,
+    pub changed_remote: usize,
+    pub deleted_remote: usize,
+    pub added_local: usize,
+    pub changed_local: usize,
+    pub cancelled_local: usize,
+    pub conflicts: Vec<CalDavConflictDto>,
+    pub held_deletes: Vec<CalDavHeldDto>,
+    pub errors: Vec<String>,
+}
+
+/// `caldavEarlier()`: co o minulých bězích říká stavový soubor vaultu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalDavEarlierDto {
+    /// Čas posledního zápisu stavu v milisekundách od roku 1970.
+    pub at_millis: u64,
+    /// Kolik mazání čeká na potvrzení.
+    pub held: usize,
+    /// Čekající změny jen ruší úkoly v poznámkách (v kalendáři se nic nemaže).
+    pub cancels: bool,
+}
+
 /// Akce plánu synchronizace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

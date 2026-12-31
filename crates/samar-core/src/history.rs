@@ -107,6 +107,29 @@ pub fn snapshots(vault: &Vault, relative: &str) -> Vec<Snapshot> {
     found
 }
 
+/// Uloží dosavadní text poznámky jako verzi těsně před tím, než ji něco přepíše bez uživatele
+/// (synchronizace, která prohrála konflikt). Verze se zapíše vždy, bez ohledu na odstup kopií;
+/// poznámka, kterou nejde přečíst, se přeskočí.
+pub fn keep(
+    vault: &Vault,
+    relative: &str,
+    now: DateTime,
+    settings: HistorySettings,
+) -> Result<(), String> {
+    let Ok(text) = vault
+        .resolve(relative)
+        .map_err(|e| e.to_string())
+        .and_then(|file| fs::read_to_string(file).map_err(|e| e.to_string()))
+    else {
+        return Ok(());
+    };
+    let settings = HistorySettings {
+        interval: Duration::ZERO,
+        ..settings
+    };
+    record(vault, relative, None, &text, now, settings).map(drop)
+}
+
 /// Uloží verzi `text` poznámky `relative` v čase `now`, pokud se liší od poslední a od ní
 /// uplynul `interval`. `previous` je obsah na disku před uložením: nemá-li poznámka ještě žádnou
 /// verzi, uloží se i on (o sekundu dřív), aby šlo vrátit stav před první úpravou. Smaže verze

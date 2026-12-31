@@ -679,6 +679,62 @@ pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_syncRun<'loc
 
 #[allow(unsafe_code, non_snake_case)]
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_caldavRun<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    vault_root: JString<'local>,
+    global_config: JString<'local>,
+    request_json: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let vault_root = bridge::string(env, &vault_root)?;
+        let global_config = bridge::string(env, &global_config)?;
+        let request: crate::dto::CalDavRequest = bridge::from_json(env, &request_json)?;
+        api::caldav::run(&vault_root, &global_config, &request)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_caldavDiscover<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    login_json: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let login: crate::dto::CalDavLogin = bridge::from_json(env, &login_json)?;
+        api::caldav::discover(&login)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_caldavCheck<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    login_json: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let login: crate::dto::CalDavLogin = bridge::from_json(env, &login_json)?;
+        api::caldav::check(&login)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_caldavEarlier<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    vault_root: JString<'local>,
+) -> JString<'local> {
+    bridge::json(&mut env, |env| {
+        let vault_root = bridge::string(env, &vault_root)?;
+        api::caldav::earlier(&vault_root)
+    })
+}
+
+#[allow(unsafe_code, non_snake_case)]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_luquas95_samar_core_SamarCore_renderMermaid<'local>(
     mut env: EnvUnowned<'local>,
     _class: JClass<'local>,

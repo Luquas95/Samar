@@ -217,6 +217,16 @@ pub fn earlier(root: &Path) -> Option<(std::time::SystemTime, usize, bool)> {
     Some((at, state.held.len(), state.held_cancels))
 }
 
+/// Ještě se vault s kolekcí `remote` ([`Calendar::id`]) nesynchronizoval? Stav chybí, nejde
+/// přečíst, nebo patří jiné kolekci. První běh má volající nejdřív ukázat jako plán.
+pub fn is_first_run(root: &Path, remote: &str) -> bool {
+    let known = fs::read(root.join(STATE_FILE))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<State>(&data).ok())
+        .map(|state| state.remote);
+    known.as_deref() != Some(remote)
+}
+
 fn save(root: &Path, state: &State) -> Result<(), String> {
     let data = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
     write_atomic(&root.join(STATE_FILE), &data)

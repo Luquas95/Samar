@@ -11,13 +11,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use iced::Task;
-use jiff::civil::{Date, DateTime};
 use samar_core::history::HistorySettings;
 use samar_core::settings::Value;
 use samar_core::sync_connections::{
     CalDavConnection, MAX_SYNC_INTERVAL, SyncConnections, real_vault_path, same_server,
 };
-use samar_core::{Period, PeriodicNotes, Vault, plural};
+use samar_core::{Period, Vault, plural};
 use samar_md::{TaskStatuses, ToggleOptions};
 use samar_sync::caldav::Item;
 use samar_sync::caldav::client::{CalDav, Calendar, Check, Collection};
@@ -29,15 +28,13 @@ use super::sync::{SHOWN_NAMES, STAYS_WAITING, Status, named, waiting_deletes};
 use super::sync_connections::{FormError, FormField, SaveError};
 use super::{Message, Prompt, Samar, modules};
 use crate::secrets;
+use samar_template::{DEFAULT_INBOX, TaskPlaces as Places};
 
 /// Základ klíče hesla v klíčence (`caldav.password@<otisk cesty vaultu>`).
 pub(crate) const PASSWORD: &str = "caldav.password";
 
 /// Stav synchronizace úkolů ve vaultu.
 const STATE_FILE: &str = ".samar/caldav-state.json";
-
-/// Poznámka pro nové úkoly, když volba `caldav.inbox` nejde použít.
-const DEFAULT_INBOX: &str = "Přijaté úkoly";
 
 /// Hláška, když vault nemá připojený kalendář.
 const NOT_CONNECTED: &str =
@@ -304,89 +301,6 @@ struct Question {
     side: Side,
 }
 
-/// Kam jdou úkoly, které vznikly ve službě.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Places {
-    /// Denní poznámky, když se do nich úkoly ukládají (volba i modul jsou zapnuté).
-    daily: Option<PeriodicNotes>,
-    /// Text šablony nové denní poznámky (`None` = prázdná poznámka).
-    template: Option<String>,
-    /// Název poznámky pro ostatní úkoly (bez přípony).
-    inbox: String,
-}
-
-/// Název poznámky z volby `caldav.inbox`: jen název v kořeni vaultu, nikdy cesta.
-fn inbox_name(text: &str) -> String {
-    let name = text.trim();
-    let name = name.strip_suffix(".md").unwrap_or(name).trim();
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
-        DEFAULT_INBOX.to_owned()
-    } else {
-        name.to_owned()
-    }
-}
-
-impl Places {
-    /// Poznámka, do které úkol patří, a den, jehož denní poznámka to je.
-    fn target(&self, item: &Item) -> (String, Option<Date>) {
-        let day = item.due.as_deref().and_then(|due| due.parse::<Date>().ok());
-        match (&self.daily, day) {
-            (Some(notes), Some(day)) => (
-                samar_template::periodic_path(notes, Period::Day, day),
-                Some(day),
-            ),
-            _ => (format!("{}.md", inbox_name(&self.inbox)), None),
-        }
-    }
-
-    /// Cesta poznámky pro úkol; chybějící poznámku založí (denní ze šablony, sběrnou s nadpisem).
-    fn place(&self, vault: &Vault, item: &Item, now: DateTime) -> Result<String, String> {
-        let (path, day) = self.target(item);
-        let file = vault.resolve(&path).map_err(|e| e.to_string())?;
-        if file.is_file() {
-            return Ok(path);
-        }
-        vault.create_note(&path).map_err(|e| e.to_string())?;
-        let text = match (day, &self.template) {
-            (Some(day), Some(template)) => {
-                let context = samar_template::Context {
-                    path: path.clone(),
-                    now: day.to_datetime(now.time()),
-                };
-                samar_template::render(template, &context, &std::collections::BTreeMap::new()).text
-            }
-            (Some(_), None) => String::new(),
-            (None, _) => format!("# {}\n", inbox_name(&self.inbox)),
-        };
-        if !text.is_empty() {
-            std::fs::write(&file, text)
-                .map_err(|e| format!("{path}: {}", samar_core::io_message(&e)))?;
-        }
-        Ok(path)
-    }
-}
-
-/// Uloží dosavadní verzi poznámky do historie (před přepsáním řádku, který prohrál konflikt).
-fn keep_version(vault: &Vault, relative: &str, settings: HistorySettings) {
-    let Ok(text) = vault
-        .resolve(relative)
-        .map_err(|e| e.to_string())
-        .and_then(|file| std::fs::read_to_string(file).map_err(|e| e.to_string()))
-    else {
-        return;
-    };
-    // Verze, kterou běh přepíše, jde do historie vždy, bez ohledu na odstup kopií.
-    let settings = HistorySettings {
-        interval: Duration::ZERO,
-        ..settings
-    };
-    let recorded =
-        samar_core::history::record(vault, relative, None, &text, crate::clock::now(), settings);
-    if let Err(error) = recorded {
-        eprintln!("Historie verzí: {error}");
-    }
-}
-
 /// Stálé označení kolekce, jak ho vidí synchronizace (`None` = adresa není platná).
 fn remote_id(record: &CalDavConnection) -> Option<String> {
     // Na heslu označení nezávisí.
@@ -398,11 +312,7 @@ fn remote_id(record: &CalDavConnection) -> Option<String> {
 /// Ještě se vault s touto kolekcí nesynchronizoval? Stav chybí, nejde přečíst, nebo patří jiné
 /// kolekci.
 fn is_first_run(root: &Path, remote: &str) -> bool {
-    let known = std::fs::read(root.join(STATE_FILE))
-        .ok()
-        .and_then(|data| serde_json::from_slice::<serde_json::Value>(&data).ok())
-        .and_then(|state| state.get("remote")?.as_str().map(str::to_owned));
-    known.as_deref() != Some(remote)
+    engine::is_first_run(root, remote)
 }
 
 /// Změnil běh něco v poznámkách?
@@ -992,12 +902,18 @@ fn run(job: &Job) -> Result<Report, String> {
 fn run_with(job: &Job, calendar: &dyn Calendar) -> Result<Report, String> {
     // Každá poznámka jde do historie nejvýš jednou za běh.
     let kept: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
-    let place = |item: &Item| job.places.place(&job.vault, item, crate::clock::now());
+    let place = |item: &Item| {
+        job.places
+            .place(&job.vault, item.due.as_deref(), crate::clock::now())
+    };
     let keep = |file: &str| {
         if let Some(settings) = job.history
             && kept.borrow_mut().insert(file.to_owned())
         {
-            keep_version(&job.vault, file, settings);
+            let kept = samar_core::history::keep(&job.vault, file, crate::clock::now(), settings);
+            if let Err(error) = kept {
+                eprintln!("Historie verzí: {error}");
+            }
         }
     };
     engine::run(
@@ -1481,7 +1397,7 @@ impl Samar {
             .and_then(|notes| notes.template.as_deref())
             .filter(|_| self.module_on(modules::TEMPLATES))
             .and_then(|name| workspace.read_template(name).ok())
-            .filter(|text| samar_template::questions(text).is_empty());
+            .and_then(samar_template::silent_template);
         Places {
             daily,
             template,
@@ -1888,23 +1804,11 @@ mod tests {
     use super::*;
     use crate::app::keyring::tests::settle;
     use crate::app::tests::{app, vault_dir};
+    use samar_core::PeriodicNotes;
+    use samar_sync::caldav::Todo;
     use samar_sync::caldav::client::{Changes, Condition, Fetched, Listed, Outcome};
-    use samar_sync::caldav::{State, Todo};
     use std::collections::BTreeMap;
     use std::fs;
-
-    fn item(summary: &str, due: Option<&str>) -> Item {
-        Item {
-            summary: summary.to_owned(),
-            state: State::Open,
-            due: due.map(str::to_owned),
-            start: None,
-            scheduled: None,
-            done: None,
-            priority: None,
-            recurrence: None,
-        }
-    }
 
     fn daily(template: Option<&str>) -> PeriodicNotes {
         PeriodicNotes {
@@ -1957,18 +1861,18 @@ mod tests {
     fn a_task_with_a_due_date_goes_to_the_daily_note_and_others_to_the_inbox() {
         let with_daily = places(Some(daily(None)), None, "Přijaté úkoly");
         assert_eq!(
-            with_daily.target(&item("a", Some("2026-11-12"))),
+            with_daily.target(Some("2026-11-12")),
             (
                 "Denní/2026-11-12.md".to_owned(),
                 Some(jiff::civil::date(2026, 11, 12))
             )
         );
         let inbox = ("Přijaté úkoly.md".to_owned(), None);
-        assert_eq!(with_daily.target(&item("a", None)), inbox);
-        assert_eq!(with_daily.target(&item("a", Some("nesmysl"))), inbox);
+        assert_eq!(with_daily.target(None), inbox);
+        assert_eq!(with_daily.target(Some("nesmysl")), inbox);
         // Vypnutá volba nebo modul denních poznámek: vše do sběrné poznámky.
         let without = places(None, None, "Přijaté úkoly");
-        assert_eq!(without.target(&item("a", Some("2026-11-12"))), inbox);
+        assert_eq!(without.target(Some("2026-11-12")), inbox);
         // Název poznámky je jen název v kořeni vaultu.
         for (written, name) in [
             ("Schránka", "Schránka"),
@@ -1978,7 +1882,7 @@ mod tests {
             ("složka/poznámka", DEFAULT_INBOX),
             (".samar", DEFAULT_INBOX),
         ] {
-            assert_eq!(inbox_name(written), name, "{written:?}");
+            assert_eq!(samar_template::inbox_name(written), name, "{written:?}");
         }
     }
 
@@ -1990,36 +1894,25 @@ mod tests {
         let read = |path: &str| fs::read_to_string(dir.path().join(path)).unwrap();
         // Existující sběrná poznámka se nepřepíše.
         let existing = places(None, None, "Schránka");
-        assert_eq!(
-            existing.place(&vault, &item("a", None), now).unwrap(),
-            "Schránka.md"
-        );
+        assert_eq!(existing.place(&vault, None, now).unwrap(), "Schránka.md");
         assert_eq!(read("Schránka.md"), "moje\n");
         // Chybějící vznikne s nadpisem.
         let new = places(None, None, "Přijaté úkoly");
-        let path = new
-            .place(&vault, &item("a", Some("2026-11-12")), now)
-            .unwrap();
+        let path = new.place(&vault, Some("2026-11-12"), now).unwrap();
         assert_eq!(path, "Přijaté úkoly.md");
         assert_eq!(read(&path), "# Přijaté úkoly\n");
         // Denní poznámka bez šablony je prázdná, se šablonou vyplněná dnem termínu.
         let plain = places(Some(daily(None)), None, "Schránka");
-        let path = plain
-            .place(&vault, &item("a", Some("2026-11-12")), now)
-            .unwrap();
+        let path = plain.place(&vault, Some("2026-11-12"), now).unwrap();
         assert_eq!(path, "Denní/2026-11-12.md");
         assert_eq!(read(&path), "");
         let templated = places(Some(daily(Some("den"))), Some("# {{title}}\n"), "Schránka");
-        let path = templated
-            .place(&vault, &item("a", Some("2026-11-13")), now)
-            .unwrap();
+        let path = templated.place(&vault, Some("2026-11-13"), now).unwrap();
         assert_eq!(read(&path), "# 2026-11-13\n");
         // Podruhé se už nic nezakládá ani nepřepisuje.
         fs::write(dir.path().join(&path), "upraveno\n").unwrap();
         assert_eq!(
-            templated
-                .place(&vault, &item("b", Some("2026-11-13")), now)
-                .unwrap(),
+            templated.place(&vault, Some("2026-11-13"), now).unwrap(),
             path
         );
         assert_eq!(read(&path), "upraveno\n");
