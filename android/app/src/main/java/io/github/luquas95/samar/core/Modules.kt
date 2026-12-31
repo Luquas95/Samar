@@ -24,6 +24,7 @@ object ModuleIds {
     const val CALENDAR = "calendar"
     const val HISTORY = "history"
     const val SYNC = "sync"
+    const val CALDAV = "caldav"
     const val EXPORT = "export"
     const val LINK_PREVIEW = "link-preview"
 
@@ -31,7 +32,7 @@ object ModuleIds {
     val ON_ANDROID: Set<String> =
         setOf(
             TASKS, TASK_VIEWS, TOC, MATH, MERMAID, OUTLINE, PROPERTIES, TAGS, TABLES, HIGHLIGHTR,
-            EDIT_TOOLBAR, WORD_COUNT, TEMPLATES, DAILY_NOTES, CALENDAR, HISTORY, SYNC, EXPORT,
+            EDIT_TOOLBAR, WORD_COUNT, TEMPLATES, DAILY_NOTES, CALENDAR, HISTORY, SYNC, CALDAV, EXPORT,
         )
 
     /**

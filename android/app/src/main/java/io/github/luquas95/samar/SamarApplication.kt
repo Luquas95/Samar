@@ -17,6 +17,7 @@ class SamarApplication : Application() {
     val vaultManager: VaultManager by lazy {
         VaultManager(this) { root, enabled ->
             schedulingSync { SyncServices.get(this).module.modulesLoaded(root, enabled) }
+            schedulingSync { SyncServices.get(this).caldav.modulesLoaded(root, enabled) }
         }
     }
 
@@ -27,6 +28,8 @@ class SamarApplication : Application() {
         super.onCreate()
         // Periodická synchronizace podle uloženého nastavení (WorkManager).
         schedulingSync { SyncServices.get(this).reschedule() }
+        // Totéž pro úkoly v kalendáři každého vaultu s připojeným kalendářem.
+        schedulingSync { SyncServices.get(this).caldav.rescheduleAll() }
     }
 
     /**

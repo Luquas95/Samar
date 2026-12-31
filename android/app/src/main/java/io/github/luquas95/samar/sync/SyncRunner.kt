@@ -6,11 +6,13 @@ import io.github.luquas95.samar.core.SyncReport
 import io.github.luquas95.samar.core.SyncRequest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Požadavek pro jádro z nastavení, hesel a rozhodnutí uživatele ([SyncState]). */
 fun buildRequest(
@@ -58,10 +60,12 @@ private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T
 
 /**
  * Jeden běh synchronizace: sestaví požadavek, zavolá jádro a zapíše výsledek. Používá ho ruční
- * spuštění i [SyncWorker]; [Mutex] brání dvěma během zároveň.
+ * spuštění i [SyncWorker]. Druhý běh souborů se během prvního přeskočí; na běh úkolů v kalendáři
+ * ([CalDavRunner]), který zapisuje do stejných poznámek, se počká (společný zámek [lock]).
  *
  * @param call volání jádra (`CoreTools::syncRun`), v testech náhrada
  * @param afterSync po běhu, který změnil soubory ve vaultu (`syncIndex` u otevřeného vaultu)
+ * @param lock zámek sdílený s [CalDavRunner]: oba běhy nikdy neběží současně
  */
 class SyncRunner(
     private val configStore: SyncConfigStore,
@@ -70,8 +74,10 @@ class SyncRunner(
     private val call: suspend (vaultRoot: String, request: SyncRequest) -> SyncReport,
     private val afterSync: suspend (vaultRoot: String) -> Unit,
     private val clock: () -> LocalDateTime = LocalDateTime::now,
+    private val lock: Mutex = Mutex(),
 ) {
-    private val mutex = Mutex()
+    /** Běží už jeden běh souborů (i když teprve čeká na [lock])? */
+    private val busy = AtomicBoolean(false)
     private val runningState = MutableStateFlow(false)
     private val syncState = MutableStateFlow(storage.read())
 
@@ -86,62 +92,67 @@ class SyncRunner(
      * Chyby jádra se nevyhazují, zapíšou se jako [RecordKind.FAILED].
      */
     suspend fun run(trigger: SyncTrigger): SyncRecord? {
-        if (!mutex.tryLock()) return null
+        if (!busy.compareAndSet(false, true)) return null
         runningState.value = true
         try {
-            val config = configStore.load()
-            val password = secrets.read(SecretKind.PASSWORD).orEmpty()
-            val passphrase = if (config.encrypt) secrets.read(SecretKind.PASSPHRASE).orEmpty() else ""
-            val now = clock()
-            val finishedAt = { clock().format(STAMP) }
-            val problems = validate(config, password.length, passphrase.length)
-            val record =
-                if (problems.isNotEmpty()) {
-                    SyncRecord(
-                        finishedAt = now.format(STAMP),
-                        kind = RecordKind.NOT_CONFIGURED,
-                        trigger = trigger,
-                        url = config.normalizedUrl,
-                        problems = problems,
-                    )
-                } else {
-                    val request = buildRequest(config, password, passphrase, syncState.value, now)
-                    try {
-                        val report = call(config.vaultRoot, request)
-                        SyncRecord(
-                            finishedAt = finishedAt(),
-                            kind = kindOf(report),
-                            trigger = trigger,
-                            url = config.normalizedUrl,
-                            report = report,
-                        )
-                    } catch (error: SamarException) {
-                        SyncRecord(
-                            finishedAt = finishedAt(),
-                            kind = RecordKind.FAILED,
-                            trigger = trigger,
-                            url = config.normalizedUrl,
-                            error = error.message,
-                            errorCode = error.code,
-                        )
-                    }
-                }
-            updateState { stateAfter(it, record) }
-            val report = record.report
-            if (report != null && changedLocalFiles(report)) {
-                // Index otevřeného vaultu se srovná hned; chyba indexu synchronizaci nezmaří
-                // (zrušení korutiny se ale šíří dál, proto jen SamarException).
-                try {
-                    afterSync(config.vaultRoot)
-                } catch (ignored: SamarException) {
-                    // Index se srovná při příštím návratu do aplikace (`syncIndex` v onResume).
-                }
-            }
-            return record
+            return lock.withLock { runLocked(trigger) }
         } finally {
             runningState.value = false
-            mutex.unlock()
+            busy.set(false)
         }
+    }
+
+    /** Vlastní běh; volá se jen se zamčeným [lock]. */
+    private suspend fun runLocked(trigger: SyncTrigger): SyncRecord {
+        val config = configStore.load()
+        val password = secrets.read(SecretKind.PASSWORD).orEmpty()
+        val passphrase = if (config.encrypt) secrets.read(SecretKind.PASSPHRASE).orEmpty() else ""
+        val now = clock()
+        val finishedAt = { clock().format(STAMP) }
+        val problems = validate(config, password.length, passphrase.length)
+        val record =
+            if (problems.isNotEmpty()) {
+                SyncRecord(
+                    finishedAt = now.format(STAMP),
+                    kind = RecordKind.NOT_CONFIGURED,
+                    trigger = trigger,
+                    url = config.normalizedUrl,
+                    problems = problems,
+                )
+            } else {
+                val request = buildRequest(config, password, passphrase, syncState.value, now)
+                try {
+                    val report = call(config.vaultRoot, request)
+                    SyncRecord(
+                        finishedAt = finishedAt(),
+                        kind = kindOf(report),
+                        trigger = trigger,
+                        url = config.normalizedUrl,
+                        report = report,
+                    )
+                } catch (error: SamarException) {
+                    SyncRecord(
+                        finishedAt = finishedAt(),
+                        kind = RecordKind.FAILED,
+                        trigger = trigger,
+                        url = config.normalizedUrl,
+                        error = error.message,
+                        errorCode = error.code,
+                    )
+                }
+            }
+        updateState { stateAfter(it, record) }
+        val report = record.report
+        if (report != null && changedLocalFiles(report)) {
+            // Index otevřeného vaultu se srovná hned; chyba indexu synchronizaci nezmaří
+            // (zrušení korutiny se ale šíří dál, proto jen SamarException).
+            try {
+                afterSync(config.vaultRoot)
+            } catch (ignored: SamarException) {
+                // Index se srovná při příštím návratu do aplikace (`syncIndex` v onResume).
+            }
+        }
+        return record
     }
 
     /** Uživatel potvrdil plán první synchronizace se serverem [url]. */

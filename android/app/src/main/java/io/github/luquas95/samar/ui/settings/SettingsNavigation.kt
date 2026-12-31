@@ -26,8 +26,12 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
     composable<Route.Modules> { entry -> SettingsDestination(navController, entry) }
     composable<Route.Sync> {
         val modules by samarApp().vaultManager.modules.collectAsStateWithLifecycle()
+        val calDavOn = ModuleIds.on(modules, ModuleIds.CALDAV)
         if (ModuleIds.on(modules, ModuleIds.SYNC)) {
-            SyncRoute(onBack = { navController.popBackStack() })
+            SyncRoute(onBack = { navController.popBackStack() }, calDavOn = calDavOn)
+        } else if (calDavOn) {
+            // Synchronizace souborů je vypnutá, úkoly v kalendáři ne: jen jejich oddíl.
+            CalDavOnlyScreen(onBack = { navController.popBackStack() })
         } else {
             ModuleOffScreen(
                 title = stringResource(R.string.settings_title_sync),

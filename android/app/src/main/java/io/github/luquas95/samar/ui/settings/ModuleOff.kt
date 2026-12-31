@@ -21,6 +21,23 @@ import io.github.luquas95.samar.ui.shell.samarTopBarColors
 import io.github.luquas95.samar.ui.theme.Lucide
 
 /**
+ * Totéž co [ModuleOffScreen] jako oddíl uvnitř jiné obrazovky (úkoly v kalendáři na obrazovce
+ * Synchronizace): modul je vypnutý a kde ho zapnout.
+ */
+@Composable
+internal fun ModuleOffNote(moduleName: String) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(text = stringResource(R.string.settings_module_off, moduleName), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = stringResource(R.string.settings_module_off_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+/**
  * Obrazovka vypnutého modulu (ADR 0009): na cíl se dá dostat přímou navigací (paleta, odkaz),
  * i když ho aplikace s vypnutým modulem nenabízí. [moduleName] = název modulu, [title] = titulek
  * obrazovky. Používají ho i balíky úkolů a tagů.

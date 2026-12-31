@@ -136,6 +136,9 @@ internal fun settingsViewModel(owner: ViewModelStoreOwner, initialSection: Strin
                         app.vaultManager.current.map { vault -> vault?.let { VaultSettingsBackend(it, app.vaultManager) } },
                         initialSection,
                         syncConnected = { SyncServices.get(app).config.load().url.isNotBlank() },
+                        calDavConnected = {
+                            app.vaultManager.current.value?.root?.let { SyncServices.get(app).caldav.config.load(it) } != null
+                        },
                     )
                 }
             },
@@ -289,7 +292,9 @@ private fun SettingsScreen(state: SettingsUiState, device: DeviceValues, actions
             title = { Text(stringResource(R.string.settings_modules_confirm_title, confirm.name)) },
             text = {
                 Text(
-                    if (confirm.connected) {
+                    if (confirm.connected && confirm.id == ModuleIds.CALDAV) {
+                        stringResource(R.string.settings_modules_confirm_caldav)
+                    } else if (confirm.connected) {
                         stringResource(R.string.settings_modules_confirm_sync)
                     } else {
                         stringResource(R.string.settings_modules_confirm_text, confirm.dependents.joinToString(", "))
@@ -517,6 +522,7 @@ private fun LazyListScope.sectionExtras(
         section == AndroidSettings.ALL_MODULES -> allModules(state, actions.viewModel)
         module != null && !module.enabled -> item(key = "after") { Note(stringResource(R.string.settings_module_options_after)) }
         module != null && module.id == ModuleIds.SYNC -> item(key = "sync") { SyncEntry(actions.onOpenSync) }
+        module != null && module.id == ModuleIds.CALDAV -> item(key = "caldav") { CalDavEntry(actions.onOpenSync) }
         module != null && rows.isEmpty() -> item(key = "none") { Note(stringResource(R.string.settings_module_no_options)) }
     }
 }
@@ -822,6 +828,16 @@ private fun PreviewCard(note: String) {
             PreviewBody(note, Modifier.fillMaxWidth().height(260.dp))
         }
     }
+}
+
+/** Odkaz na oddíl Úkoly v kalendáři (na obrazovce Synchronizace, pod připojením poznámek). */
+@Composable
+private fun CalDavEntry(onOpenSync: () -> Unit) {
+    ClickRow(
+        title = stringResource(R.string.caldav_title),
+        subtitle = stringResource(R.string.caldav_entry_desc),
+        onClick = onOpenSync,
+    )
 }
 
 /** Odkaz na obrazovku Synchronizace se stavem posledního běhu. */

@@ -24,6 +24,7 @@ internal object ModuleTexts {
             ModuleIds.CALENDAR to R.string.settings_module_desc_calendar,
             ModuleIds.HISTORY to R.string.settings_module_desc_history,
             ModuleIds.SYNC to R.string.settings_module_desc_sync,
+            ModuleIds.CALDAV to R.string.settings_module_desc_caldav,
             ModuleIds.EXPORT to R.string.settings_module_desc_export,
         )
 

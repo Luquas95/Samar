@@ -90,7 +90,7 @@ sealed interface RebuildState {
 
 /**
  * Dotaz na vypnutí modulu [id], na kterém závisí zapnuté moduly [dependents] (jména).
- * [connected] = jde o Synchronizaci s nastaveným připojením.
+ * [connected] = jde o Synchronizaci nebo Úkoly v kalendáři s nastaveným připojením.
  */
 data class ModuleConfirm(val id: String, val name: String, val dependents: List<String>, val connected: Boolean = false)
 
@@ -132,11 +132,13 @@ data class SettingsUiState(
  * oddíl, hledání a rozsah zápisu. [vaults] = otevřený vault, při výměně se vše načte znovu.
  * [initialSection] = oddíl, se kterým se Nastavení otevřelo (cíl z jiné obrazovky).
  * [syncConnected] = má synchronizace nastavené připojení k serveru?
+ * [calDavConnected] = má otevřený vault připojený kalendář pro úkoly?
  */
 class SettingsViewModel(
     vaults: Flow<SettingsBackend?>,
     initialSection: String? = null,
     private val syncConnected: () -> Boolean = { false },
+    private val calDavConnected: () -> Boolean = { false },
 ) : ViewModel() {
     private val mutable = MutableStateFlow(SettingsUiState(section = initialSection))
     val state: StateFlow<SettingsUiState> = mutable.asStateFlow()
@@ -237,7 +239,8 @@ class SettingsViewModel(
 
     /** Přepínač modulu [id]. */
     fun toggleModule(id: String, enabled: Boolean) {
-        if (!enabled && id == ModuleIds.SYNC && syncConnected()) {
+        val connected = (id == ModuleIds.SYNC && syncConnected()) || (id == ModuleIds.CALDAV && calDavConnected())
+        if (!enabled && connected) {
             mutable.update { it.copy(confirm = ModuleConfirm(id, it.nameOf(id), emptyList(), connected = true)) }
             return
         }

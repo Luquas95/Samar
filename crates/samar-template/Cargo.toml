@@ -19,6 +19,9 @@ samar-core.workspace = true
 # zúžit o výchozí features.
 samar-script = { path = "../samar-script", default-features = false, optional = true }
 
+[dev-dependencies]
+tempfile = "3.27.0"
+
 [features]
 default = ["js"]
 # Skripty `{{js: … }}` v šablonách (QuickJS). Bez ní se značka nevyhodnotí a ohlásí chybu;

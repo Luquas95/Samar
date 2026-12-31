@@ -63,22 +63,25 @@ object SecretCodec {
 
 /**
  * Hesla zašifrovaná klíčem AES-256-GCM v `AndroidKeyStore`. Klíč z úložiště klíčů nejde vyjmout;
- * v SharedPreferences `sync_secrets` je jen šifrový text. Jméno hesla je přidané jako AAD,
- * takže záznamy nejde mezi sebou prohodit.
+ * v SharedPreferences [prefsName] je jen šifrový text. Jméno záznamu je přidané jako AAD,
+ * takže záznamy nejde mezi sebou prohodit. Každý druh hesel má vlastní soubor SharedPreferences
+ * (WebDAV `sync_secrets`, kalendář `caldav_secrets`), takže si záznamy nepřepíšou ani nesmažou.
  */
-class KeystoreSyncSecrets(context: Context) : SyncSecrets {
+class KeystoreBox(context: Context, prefsName: String) {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
-    override fun has(kind: SecretKind): Boolean = prefs.contains(kind.prefKey)
+    /** Je záznam [name] uložený (bez rozšifrování)? */
+    fun has(name: String): Boolean = prefs.contains(name)
 
-    override fun read(kind: SecretKind): String? {
-        val stored = prefs.getString(kind.prefKey, null) ?: return null
+    /** Uložený záznam, `null` = není uložený nebo nejde rozšifrovat (klíč zmizel). */
+    fun read(name: String): String? {
+        val stored = prefs.getString(name, null) ?: return null
         val (iv, text) = SecretCodec.decode(stored) ?: return null
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(TAG_BITS, iv))
-            cipher.updateAAD(kind.prefKey.toByteArray(Charsets.UTF_8))
+            cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
             String(cipher.doFinal(text), Charsets.UTF_8)
         } catch (error: GeneralSecurityException) {
             // Klíč zmizel (smazaná data úložiště klíčů, nová instalace): heslo je potřeba zadat znovu.
@@ -89,42 +92,57 @@ class KeystoreSyncSecrets(context: Context) : SyncSecrets {
         }
     }
 
-    override fun write(kind: SecretKind, value: String?) {
+    /** Uloží záznam; `null` nebo prázdný ho smaže. */
+    fun write(name: String, value: String?) {
         if (value.isNullOrEmpty()) {
-            prefs.edit().remove(kind.prefKey).apply()
+            prefs.edit().remove(name).apply()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(kind.prefKey.toByteArray(Charsets.UTF_8))
+        cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
         val text = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(kind.prefKey, SecretCodec.encode(cipher.iv, text)).apply()
-    }
-
-    /** Klíč z `AndroidKeyStore`, při prvním použití se vytvoří. */
-    @Synchronized
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec
-                .Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(KEY_BITS)
-                .setRandomizedEncryptionRequired(true)
-                .build(),
-        )
-        return generator.generateKey()
+        prefs.edit().putString(name, SecretCodec.encode(cipher.iv, text)).apply()
     }
 
     private companion object {
-        const val PREFS = "sync_secrets"
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "samar_sync_secrets"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TAG_BITS = 128
         const val KEY_BITS = 256
+
+        /** Klíč z `AndroidKeyStore`, při prvním použití se vytvoří (jeden pro celý proces). */
+        @Synchronized
+        fun key(): SecretKey {
+            val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec
+                    .Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(KEY_BITS)
+                    .setRandomizedEncryptionRequired(true)
+                    .build(),
+            )
+            return generator.generateKey()
+        }
+    }
+}
+
+/** Hesla synchronizace WebDAV v [KeystoreBox] `sync_secrets`; jméno záznamu je [SecretKind.prefKey]. */
+class KeystoreSyncSecrets(context: Context) : SyncSecrets {
+    private val box = KeystoreBox(context, PREFS)
+
+    override fun has(kind: SecretKind): Boolean = box.has(kind.prefKey)
+
+    override fun read(kind: SecretKind): String? = box.read(kind.prefKey)
+
+    override fun write(kind: SecretKind, value: String?) = box.write(kind.prefKey, value)
+
+    private companion object {
+        const val PREFS = "sync_secrets"
     }
 }

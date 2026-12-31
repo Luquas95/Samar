@@ -15,10 +15,13 @@ interface SyncModuleStore {
     fun set(root: String, on: Boolean)
 }
 
-/** [SyncModuleStore] v SharedPreferences `sync-module`: klíč je kořen vaultu, ukládá se jen vypnutí. */
-class PrefsSyncModuleStore(context: Context) : SyncModuleStore {
+/**
+ * [SyncModuleStore] v SharedPreferences [name] (`sync-module`, pro úkoly v kalendáři
+ * `caldav-module`): klíč je kořen vaultu, ukládá se jen vypnutí.
+ */
+class PrefsSyncModuleStore(context: Context, name: String = PREFS) : SyncModuleStore {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     override fun isOn(root: String): Boolean = prefs.getBoolean(root, true)
 

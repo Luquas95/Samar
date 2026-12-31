@@ -61,4 +61,29 @@ object CoreTools {
         coreCall(Dispatchers.IO) {
             decode(SamarCore.syncRun(vaultRoot, CoreJson.encodeToString(SyncRequest.serializer(), request)))
         }
+
+    /**
+     * Synchronizace úkolů vaultu [vaultRoot] s kalendářem CalDAV (WorkManager i obrazovka;
+     * nepotřebuje otevřený vault). [globalConfig] = globální `config.toml` aplikace.
+     */
+    suspend fun caldavRun(vaultRoot: String, globalConfig: String, request: CalDavRequest): CalDavReport =
+        coreCall(Dispatchers.IO) {
+            decode(SamarCore.caldavRun(vaultRoot, globalConfig, CoreJson.encodeToString(CalDavRequest.serializer(), request)))
+        }
+
+    /** Kalendáře pro úkoly, které má účet na serveru (adresa může být server, účet i kalendář). */
+    suspend fun caldavDiscover(login: CalDavLogin): List<CalDavCollection> =
+        coreCall(Dispatchers.IO) {
+            decode(SamarCore.caldavDiscover(CoreJson.encodeToString(CalDavLogin.serializer(), login)))
+        }
+
+    /** Ověří adresu kalendáře a přihlášení; na server nic nezapíše. */
+    suspend fun caldavCheck(login: CalDavLogin): CalDavCheck =
+        coreCall(Dispatchers.IO) {
+            decode(SamarCore.caldavCheck(CoreJson.encodeToString(CalDavLogin.serializer(), login)))
+        }
+
+    /** Poslední běh a čekající mazání podle stavového souboru vaultu; `null` = ještě nikdy. */
+    suspend fun caldavEarlier(vaultRoot: String): CalDavEarlier? =
+        coreCall(Dispatchers.IO) { decode(SamarCore.caldavEarlier(vaultRoot)) }
 }

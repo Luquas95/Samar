@@ -558,6 +558,13 @@ Samar pamatuje ve vaultu v souboru `.samar/caldav-state.json`.
 Heslo je v systémové klíčence, připojení v souboru `sync.toml` vedle globálního `config.toml`, nikdy
 ve vaultu. Bez dostupné klíčenky se Samar zeptá, jestli smí heslo uložit čitelně do `sync.toml`.
 Čitelné heslo se do klíčenky zkusí přesunout při dalším uložení připojení, ne při synchronizaci.
+
+**Na Androidu** je připojení v **Nastavení → Synchronizace**, v oddíle „Úkoly v kalendáři“ pod
+připojením poznámek, zvlášť pro každý vault. Fungují tam stejně „Najít kalendáře“, „Ověřit
+připojení“, plán první synchronizace i dotaz na hromadné mazání. Heslo je zašifrované klíčem
+z úložiště klíčů Androidu. Na pozadí se úkoly synchronizují nejdřív po potvrzení první
+synchronizace a nejčastěji jednou za 15 minut; běh na pozadí nikdy nic nepotvrzuje, čekající
+mazání jen ukáže ve stavu.
 Po změně serveru nebo uživatele se heslo zadává znovu.
 
 - **Spuštění:** „Synchronizovat úkoly teď“ na kartě otevřeného vaultu, příkaz „Synchronizovat úkoly

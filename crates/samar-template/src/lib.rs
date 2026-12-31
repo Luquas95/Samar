@@ -18,6 +18,7 @@
 //! moment.js), společně pro desktop i Android.
 
 mod date;
+mod task_place;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ use jiff::civil::{Date, DateTime, Time};
 use samar_core::{Period, PeriodicNotes};
 #[cfg(feature = "js")]
 use samar_script::{Limits, ScriptValue};
+pub use task_place::{DEFAULT_INBOX, TaskPlaces, inbox_name, silent_template};
 
 /// Výchozí formát `{{date}}`.
 pub const DATE_FORMAT: &str = "YYYY-MM-DD";

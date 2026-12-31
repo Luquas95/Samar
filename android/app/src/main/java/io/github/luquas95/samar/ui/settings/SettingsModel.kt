@@ -80,6 +80,8 @@ object AndroidSettings {
             "monthly-notes.template",
             "templates.folder",
             "templates.default",
+            "caldav.daily-note",
+            "caldav.inbox",
             "history.interval",
             "history.keep-days",
             "history.max-mb",
@@ -95,8 +97,8 @@ object AndroidSettings {
             THEME_KEY to R.string.settings_theme_desc_android,
         )
 
-    /** Moduly s vlastní stránkou na Androidu i bez voleb ve schématu (synchronizace). */
-    val MODULE_PAGES: Set<String> = setOf(ModuleIds.SYNC)
+    /** Moduly s vlastní stránkou na Androidu i bez voleb ve schématu (synchronizace, úkoly v kalendáři). */
+    val MODULE_PAGES: Set<String> = setOf(ModuleIds.SYNC, ModuleIds.CALDAV)
 
     /** Ukazuje se volba [setting] na Androidu? */
     fun visible(setting: SchemaSetting): Boolean =
