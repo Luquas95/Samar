@@ -219,6 +219,7 @@
     <string name="settings_module_desc_calendar">Obrazovka Kalendář: měsíc s denními a týdenními poznámkami a úkoly podle data.</string>
     <string name="settings_module_desc_history">Historie verzí poznámek: seznam, rozdíl proti aktuální verzi a obnova, i u smazaných poznámek.</string>
     <string name="settings_module_desc_sync">Synchronizace vaultu přes WebDAV, i na pozadí, volitelně šifrovaná. Nastavení: Nastavení → Synchronizace.</string>
+    <string name="settings_module_desc_caldav">Úkoly s termínem se posílají do kalendáře přes CalDAV a změny z něj se vracejí do poznámek, i na pozadí. Připojení: Nastavení → Synchronizace → Úkoly v kalendáři.</string>
     <string name="settings_module_desc_export">Sdílení poznámky jako text a export do HTML a PDF (nabídka Další volby v editoru).</string>
 
     <!-- Nové Nastavení (issue #306): stejné texty jako na počítači (settings_view.rs). -->

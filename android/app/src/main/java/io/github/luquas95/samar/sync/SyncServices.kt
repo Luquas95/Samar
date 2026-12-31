@@ -3,6 +3,8 @@ package io.github.luquas95.samar.sync
 import android.content.Context
 import io.github.luquas95.samar.SamarApplication
 import io.github.luquas95.samar.core.CoreTools
+import java.io.File
+import kotlinx.coroutines.sync.Mutex
 
 /**
  * Služby synchronizace pro celý proces (obrazovka i [SyncWorker] sdílejí stejný [SyncRunner],
@@ -15,22 +17,44 @@ class SyncServices private constructor(context: Context) {
 
     val secrets: SyncSecrets = KeystoreSyncSecrets(appContext)
 
+    /**
+     * Zámek běhů, které zapisují do poznámek vaultu: synchronizace souborů a synchronizace úkolů
+     * s kalendářem nikdy neběží současně.
+     */
+    private val notesLock = Mutex()
+
     val runner: SyncRunner =
         SyncRunner(
             configStore = config,
             secrets = secrets,
             storage = PrefsSyncStateStorage(appContext),
             call = { root, request -> CoreTools.syncRun(root, request) },
-            afterSync = { root ->
+            afterSync = ::afterSync,
+            lock = notesLock,
+        )
+
+    /** Úkoly v kalendáři (CalDAV): připojení po vaultech, běh a plánování. */
+    val caldav: CalDavServices =
+        CalDavServices(
+            appContext = appContext,
+            lock = notesLock,
+            afterSync = ::afterSync,
+            globalConfig = {
                 val app = appContext as? SamarApplication
-                val vault = app?.vaultManager?.current?.value
-                if (vault != null && vault.root == root) {
-                    vault.syncIndex()
-                    // Přenesené nastavení vaultu mohlo změnit i zapnuté moduly.
-                    app.vaultManager.refreshModules()
-                }
+                (app?.vaultManager?.globalConfig ?: File(appContext.filesDir, "config.toml")).absolutePath
             },
         )
+
+    /** Po běhu, který změnil soubory vaultu [root]: srovná index otevřeného vaultu. */
+    private suspend fun afterSync(root: String) {
+        val app = appContext as? SamarApplication
+        val vault = app?.vaultManager?.current?.value
+        if (vault != null && vault.root == root) {
+            vault.syncIndex()
+            // Přenesené nastavení vaultu mohlo změnit i zapnuté moduly.
+            app.vaultManager.refreshModules()
+        }
+    }
 
     /** Stav modulu Synchronizace a plánování podle něj. */
     val module: SyncModuleGate =

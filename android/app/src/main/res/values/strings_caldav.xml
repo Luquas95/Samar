@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Úkoly v kalendáři (CalDAV): oddíl na obrazovce Synchronizace, dialogy a stav. Texty dialogů jsou stejné jako na počítači. -->
+<!-- Tvar podle počtu (1, 2–4, ostatní) vybírá kód, ne <plurals>: věty jsou česky i na zařízení v jiném jazyce a skládají se stejně jako na počítači. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="PluralsCandidate">
+    <string name="caldav_title">Úkoly v kalendáři</string>
+    <string name="caldav_desc">Úkoly s termínem se posílají do kalendářové služby přes CalDAV a změny z ní se vracejí do poznámek.</string>
+    <string name="caldav_entry_desc">Připojení kalendáře, běh na pozadí</string>
+    <string name="caldav_no_vault">Otevři vault, jehož úkoly se mají synchronizovat.</string>
+
+    <!-- Skloňování: 1, 2–4, ostatní -->
+    <string name="caldav_tasks_one">%1$d úkol</string>
+    <string name="caldav_tasks_few">%1$d úkoly</string>
+    <string name="caldav_tasks_many">%1$d úkolů</string>
+    <string name="caldav_conflicts_one">%1$d konflikt</string>
+    <string name="caldav_conflicts_few">%1$d konflikty</string>
+    <string name="caldav_conflicts_many">%1$d konfliktů</string>
+    <string name="caldav_items_one">%1$d údaj</string>
+    <string name="caldav_items_few">%1$d údaje</string>
+    <string name="caldav_items_many">%1$d údajů</string>
+    <string name="caldav_waiting_deletes">%1$d smazání čeká na potvrzení</string>
+    <string name="caldav_waiting_deletes_few">%1$d smazání čekají na potvrzení</string>
+    <string name="caldav_waiting_cancels">%1$d zrušení čeká na potvrzení</string>
+    <string name="caldav_waiting_cancels_few">%1$d zrušení čekají na potvrzení</string>
+    <string name="caldav_more">a další %1$d</string>
+    <string name="caldav_names_more">%1$s a další %2$d</string>
+    <string name="caldav_no_name">(bez názvu)</string>
+
+    <!-- Stav -->
+    <string name="caldav_status_running">Synchronizace úkolů probíhá…</string>
+    <string name="caldav_status_not_connected">Kalendář není připojený.</string>
+    <string name="caldav_status_never">Úkoly se ještě nesynchronizovaly.</string>
+    <string name="caldav_status_last">Poslední synchronizace %1$s</string>
+    <string name="caldav_status_plan">První synchronizace čeká na potvrzení</string>
+    <string name="caldav_status_failed">Synchronizace úkolů %1$s se nepovedla.</string>
+    <string name="caldav_status_not_configured">Připojení kalendáře není úplné.</string>
+    <string name="caldav_status_unchanged">Beze změn.</string>
+    <string name="caldav_status_busy">Synchronizace úkolů už běží.</string>
+    <string name="caldav_summary_uploaded">Nahráno do kalendáře: %1$d</string>
+    <string name="caldav_summary_changed_remote">Změněno v kalendáři: %1$d</string>
+    <string name="caldav_summary_deleted_remote">Smazáno v kalendáři: %1$d</string>
+    <string name="caldav_summary_added_local">Přidáno do poznámek: %1$d</string>
+    <string name="caldav_summary_changed_local">Změněno v poznámkách: %1$d</string>
+    <string name="caldav_summary_cancelled_local">Zrušeno v poznámkách: %1$d</string>
+    <string name="caldav_background_on">Na pozadí každých %1$s.</string>
+    <string name="caldav_background_unapproved">Na pozadí se úkoly začnou synchronizovat, až potvrdíš první synchronizaci.</string>
+    <string name="caldav_background_off">Na pozadí se úkoly nesynchronizují, jen tlačítkem.</string>
+
+    <!-- Plán první synchronizace -->
+    <string name="caldav_plan_title">Plán první synchronizace úkolů s tímto kalendářem</string>
+    <string name="caldav_plan_uploaded">Nahraje se do kalendáře: %1$s.</string>
+    <string name="caldav_plan_added_local">Přibude v poznámkách: %1$s.</string>
+    <string name="caldav_plan_changed_local">Změní se v poznámkách: %1$s.</string>
+    <string name="caldav_plan_changed_remote">Změní se v kalendáři: %1$s.</string>
+    <string name="caldav_plan_cancelled_local">Označí se v poznámkách jako zrušené: %1$s.</string>
+    <string name="caldav_plan_deleted_remote">Smaže se v kalendáři: %1$s.</string>
+    <string name="caldav_plan_conflicts">Na obou stranách se liší: %1$s. Platí novější změna.</string>
+    <string name="caldav_plan_held">Na potvrzení čeká smazání: %1$s.</string>
+    <string name="caldav_plan_same">Poznámky i kalendář jsou stejné, nic se nezmění.</string>
+    <string name="caldav_plan_approve">Synchronizovat úkoly</string>
+
+    <!-- Čekající mazání -->
+    <string name="caldav_deletes_title_notes">Potvrdit zrušení úkolů</string>
+    <string name="caldav_deletes_title_calendar">Potvrdit smazání úkolů v kalendáři</string>
+    <string name="caldav_deletes_title_both">Potvrdit zrušení a smazání úkolů</string>
+    <string name="caldav_deletes_first_notes">Synchronizace by najednou označila jako zrušené %1$s. Z poznámek nic nezmizí.</string>
+    <string name="caldav_deletes_first_calendar">Synchronizace by najednou smazala v kalendáři %1$s.</string>
+    <string name="caldav_deletes_first_both">Synchronizace by najednou smazala nebo zrušila %1$s.</string>
+    <string name="caldav_deletes_group_calendar">Smaže se v kalendáři: %1$s</string>
+    <string name="caldav_deletes_group_notes">Označí se jako zrušené v poznámkách: %1$s</string>
+    <string name="caldav_deletes_last_notes">Častěji je to chyba (vyprázdněný kalendář) než záměr. Potvrď to jen tehdy, když jsi ty úkoly v kalendáři opravdu smazal.</string>
+    <string name="caldav_deletes_last_calendar">Častěji je to chyba (přesunutá složka) než záměr. Potvrď to jen tehdy, když ty úkoly z poznámek opravdu měly zmizet.</string>
+    <string name="caldav_deletes_last_both">Častěji je to chyba (přesunutá složka, vyprázdněný kalendář) než záměr. Potvrď to jen tehdy, když to tak opravdu má být.</string>
+    <string name="caldav_deletes_stays">Když to odložíš, nic se nezmění a dotaz zůstane ve stavu synchronizace úkolů.</string>
+    <string name="caldav_deletes_later">Teď ne</string>
+    <string name="caldav_deletes_confirm_notes">Označit jako zrušené</string>
+    <string name="caldav_deletes_confirm_calendar">Smazat v kalendáři</string>
+    <string name="caldav_deletes_confirm_both">Potvrdit a synchronizovat</string>
+
+    <!-- Konflikty -->
+    <string name="caldav_conflict_masculine">%1$s: ponechán %2$s %3$s %4$s, %5$s zahozen %6$s.</string>
+    <string name="caldav_conflict_feminine">%1$s: ponechána %2$s %3$s %4$s, %5$s zahozena %6$s.</string>
+    <string name="caldav_conflict_neuter">%1$s: ponecháno %2$s %3$s %4$s, %5$s zahozeno %6$s.</string>
+    <string name="caldav_from_note">z poznámky</string>
+    <string name="caldav_from_calendar">z kalendáře</string>
+    <string name="caldav_value_empty">(prázdné)</string>
+    <string name="caldav_value_quoted">„%1$s“</string>
+
+    <!-- Formulář připojení -->
+    <string name="caldav_url">Adresa kalendáře</string>
+    <string name="caldav_url_hint">https://git.example.ts.net/dav/ukoly/</string>
+    <string name="caldav_url_desc">Adresa kalendáře pro úkoly. Když ji neznáš, zadej adresu serveru nebo účtu a klepni na Najít kalendáře.</string>
+    <string name="caldav_allow_http_desc">Jen pro server v důvěryhodné síti. Heslo i úkoly pak jdou bez šifrování.</string>
+    <string name="caldav_find">Najít kalendáře</string>
+    <string name="caldav_finding">Hledám kalendáře…</string>
+    <string name="caldav_pick_title">Vyber kalendář pro úkoly</string>
+    <string name="caldav_none_found">Na téhle adrese se nenašel žádný kalendář pro úkoly. Zkontroluj adresu a přihlášení, nebo kalendář nejdřív založ ve službě.</string>
+    <string name="caldav_check">Ověřit připojení</string>
+    <string name="caldav_checking">Ověřuji připojení…</string>
+    <string name="caldav_sync_now">Synchronizovat úkoly teď</string>
+    <string name="caldav_disconnect">Odpojit</string>
+    <string name="caldav_disconnect_title">Odpojit kalendář?</string>
+    <string name="caldav_disconnect_text">Smaže se uložené připojení i heslo kalendáře. Úkoly v poznámkách i v kalendáři zůstanou.</string>
+    <string name="caldav_saved">Kalendář připojen.</string>
+    <string name="caldav_save_failed">Připojení se nepodařilo uložit: %1$s</string>
+    <string name="caldav_disconnected">Kalendář odpojen.</string>
+
+    <!-- Chyby formuláře -->
+    <string name="caldav_problem_no_vault">Není otevřený vault.</string>
+    <string name="caldav_problem_no_url">Zadej adresu kalendáře, účtu nebo serveru.</string>
+    <string name="caldav_problem_bad_url">Adresa musí začínat https://.</string>
+    <string name="caldav_problem_http">Adresa začíná http://, heslo i úkoly by šly bez šifrování. Použij https://, nebo níže zapni Povolit nešifrované http://.</string>
+    <string name="caldav_problem_no_user">Zadej uživatele.</string>
+    <string name="caldav_problem_no_password">Zadej heslo.</string>
+    <string name="caldav_problem_password_again">Server nebo uživatel se změnil, zadej heslo znovu.</string>
+</resources>

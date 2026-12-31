@@ -478,6 +478,70 @@ data class SyncReport(
     val trashRemoved: Int = 0,
 )
 
+// --- Úkoly v kalendáři (CalDAV) -----------------------------------------------------------------
+
+/** Požadavek na synchronizaci úkolů s kalendářem (heslo drží Kotlin v Keystore). */
+@Serializable
+data class CalDavRequest(
+    val url: String,
+    val user: String,
+    val password: String,
+    val allowHttp: Boolean = false,
+    /** Mazání potvrzená uživatelem: `href` z [CalDavReport.heldDeletes] minulého běhu. */
+    val confirmedDeletes: List<String> = emptyList(),
+    /** Uživatel potvrdil plán první synchronizace (jinak první běh jen ukáže plán). */
+    val firstApproved: Boolean = false,
+    val dryRun: Boolean = false,
+    /** Místní čas `YYYY-MM-DDTHH:MM:SS` (viz [CoreDates.dateTime]). */
+    val now: String,
+)
+
+/** Přihlášení pro hledání kalendářů a ověření připojení. */
+@Serializable
+data class CalDavLogin(val url: String, val user: String, val password: String, val allowHttp: Boolean = false)
+
+/** Kalendář pro úkoly nalezený na serveru. */
+@Serializable
+data class CalDavCollection(val url: String, val name: String = "")
+
+/** Výsledek ověření; [kind] = `ok`, `bad-login`, `not-tasks`, `missing`, `unreachable`, `unexpected`. */
+@Serializable
+data class CalDavCheck(val ok: Boolean = false, val kind: String = "", val message: String = "")
+
+/** Mazání, které čeká na potvrzení; [local] = úkol se v poznámce jen označí jako zrušený. */
+@Serializable
+data class CalDavHeld(val href: String, val summary: String = "", val local: Boolean = false)
+
+/** Údaj změněný na obou stranách; [noteWon] = zůstala hodnota z poznámky. */
+@Serializable
+data class CalDavConflict(
+    val summary: String = "",
+    val field: String = "",
+    val kept: String = "",
+    val dropped: String = "",
+    val noteWon: Boolean = false,
+)
+
+/** Výsledek synchronizace úkolů. [dryRun] = jen plán (první běh bez potvrzení). */
+@Serializable
+data class CalDavReport(
+    val dryRun: Boolean = false,
+    val firstRun: Boolean = false,
+    val uploaded: Int = 0,
+    val changedRemote: Int = 0,
+    val deletedRemote: Int = 0,
+    val addedLocal: Int = 0,
+    val changedLocal: Int = 0,
+    val cancelledLocal: Int = 0,
+    val conflicts: List<CalDavConflict> = emptyList(),
+    val heldDeletes: List<CalDavHeld> = emptyList(),
+    val errors: List<String> = emptyList(),
+)
+
+/** Co o minulých bězích říká stavový soubor vaultu; [cancels] = čekající změny jen ruší úkoly v poznámkách. */
+@Serializable
+data class CalDavEarlier(val atMillis: Long = 0, val held: Int = 0, val cancels: Boolean = false)
+
 // --- Koš a historie verzí -----------------------------------------------------------------------
 
 /** Položka koše vaultu; [deleted] = čas smazání v UTC (`YYYY-MM-DDTHH:MM:SSZ`), `null` = neznámý. */

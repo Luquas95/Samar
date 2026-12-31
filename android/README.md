@@ -48,6 +48,15 @@ tento repozitář.
   a „Omezit animace“ se ukládají na zařízení.
 - **Synchronizace WebDAV**: na pozadí (WorkManager) i ručně, šifrování, potvrzení prvního
   běhu a mazání, přenos nastavení vaultu (jde vypnout); hesla jsou zašifrovaná klíčem v Android Keystore, ne v `config.toml`.
+- **Úkoly v kalendáři (CalDAV)**: oddíl na obrazovce Synchronizace pod připojením poznámek. Každý
+  vault má vlastní připojení (adresa, uživatel, interval) a vlastní heslo v Android Keystore,
+  oddělené od hesla WebDAV. „Najít kalendáře“ vypíše kalendáře pro úkoly v účtu, „Ověřit
+  připojení“ nic neukládá. První synchronizace s kalendářem ukáže plán a proběhne až po
+  potvrzení; mazání a rušení úkolů, které čeká na potvrzení, se ptá jen po ručním běhu nebo po
+  klepnutí na stav. Na pozadí (WorkManager) se úkoly synchronizují až po potvrzené první
+  synchronizaci a běh na pozadí nikdy nic nepotvrzuje. Synchronizace souborů a úkolů neběží
+  současně: druhý běh počká. „Odpojit“ smaže připojení i heslo kalendáře, stavový soubor ve
+  vaultu zůstane.
 
 ## Co je záměrně vynecháno (ADR 0051)
 

@@ -177,6 +177,24 @@ object SamarCore {
     /** [requestJson] = [SyncRequest] → [SyncReport]. Bez handle, dlouhé (síť). */
     @JvmStatic external fun syncRun(vaultRoot: String, requestJson: String): String
 
+    // --- Úkoly v kalendáři (CalDAV) ---------------------------------------------------------
+
+    /**
+     * Synchronizace úkolů vaultu [vaultRoot] s kalendářem; [globalConfig] = cesta ke globálnímu
+     * `config.toml` aplikace, [requestJson] = [CalDavRequest] → [CalDavReport]. Bez handle,
+     * dlouhé (síť). První běh s kalendářem je jen plán, dokud nepřijde `firstApproved`.
+     */
+    @JvmStatic external fun caldavRun(vaultRoot: String, globalConfig: String, requestJson: String): String
+
+    /** [loginJson] = [CalDavLogin] → `List<CalDavCollection>`: kalendáře pro úkoly v celém účtu. Síť. */
+    @JvmStatic external fun caldavDiscover(loginJson: String): String
+
+    /** [loginJson] = [CalDavLogin] → [CalDavCheck]: ověření adresy a přihlášení. Síť. */
+    @JvmStatic external fun caldavCheck(loginJson: String): String
+
+    /** → [CalDavEarlier] nebo `null`: poslední běh a čekající mazání podle stavového souboru vaultu. */
+    @JvmStatic external fun caldavEarlier(vaultRoot: String): String
+
     // --- Vykreslení ------------------------------------------------------------------------
 
     /** PNG diagramu Mermaid; [themeJson] = [DiagramTheme] (barvy tématu aplikace). */

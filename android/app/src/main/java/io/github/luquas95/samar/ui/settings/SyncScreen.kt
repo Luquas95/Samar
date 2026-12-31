@@ -101,7 +101,7 @@ private class WorkManagerSyncControl(private val context: Context, private val s
 
 /** Obrazovka Synchronizace s ViewModelem. */
 @Composable
-fun SyncRoute(onBack: () -> Unit) {
+fun SyncRoute(onBack: () -> Unit, calDavOn: Boolean = true) {
     val app = samarApp()
     val viewModel: SyncViewModel =
         viewModel(
@@ -123,12 +123,12 @@ fun SyncRoute(onBack: () -> Unit) {
                 },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
-    SyncScreen(state = state, viewModel = viewModel, onBack = onBack)
+    SyncScreen(state = state, viewModel = viewModel, onBack = onBack, calDavOn = calDavOn)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () -> Unit) {
+private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () -> Unit, calDavOn: Boolean) {
     val snackbar = remember { SnackbarHostState() }
     val outcome =
         when (val saved = state.saveOutcome) {
@@ -145,12 +145,16 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
         }
     }
     val list = rememberLazyListState()
+    val plan = state.sync.pendingPlan.takeIf { !state.busy }
+    val deletes = state.sync.pendingDeletes.takeIf { it.isNotEmpty() && !state.busy }
+    // Pořadí položek seznamu: stav, případně plán a mazání, formulář, úkoly v kalendáři.
+    val formIndex = 1 + (if (plan != null) 1 else 0) + (if (deletes != null) 1 else 0)
     val fields = remember { SyncField.entries.associateWith { FocusRequester() } }
     // Synchronizace se nespustila: ukázat první chybné pole a dát mu klávesnici.
     LaunchedEffect(state.refusal) {
         val field = state.refusal?.let { fieldOf(it.problem) } ?: return@LaunchedEffect
-        // Formulář je poslední položka; mimo obrazovku složený není a fokus by neměl kam přijít.
-        list.scrollToItem((list.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+        // Mimo obrazovku formulář složený není a fokus by neměl kam přijít.
+        list.scrollToItem(formIndex)
         withFrameNanos { }
         try {
             fields.getValue(field).requestFocus()
@@ -190,12 +194,10 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
         CenteredContent(modifier = Modifier.fillMaxSize().padding(padding)) { content ->
             LazyColumn(modifier = content, state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "status") { Column { StatusSection(state, viewModel) } }
-                val plan = state.sync.pendingPlan
-                if (plan != null && !state.busy) {
+                if (plan != null) {
                     item(key = "plan") { Column { PlanSection(plan, onApprove = viewModel::approvePlan) } }
                 }
-                val deletes = state.sync.pendingDeletes
-                if (deletes.isNotEmpty() && !state.busy) {
+                if (deletes != null) {
                     item(key = "deletes") {
                         Column {
                             DeletesSection(deletes, onConfirm = viewModel::confirmDeletes, onDecline = viewModel::declineDeletes)
@@ -203,6 +205,8 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
                     }
                 }
                 item(key = "form") { Column { FormSection(state, viewModel, fields) } }
+                // Úkoly v kalendáři (CalDAV): samostatné připojení pod připojením poznámek.
+                item(key = "caldav") { Column { CalDavSection(moduleOn = calDavOn) } }
             }
         }
     }
@@ -306,7 +310,7 @@ private fun planLabel(group: PlanGroup): Int =
     }
 
 @Composable
-private fun intervalLabel(minutes: Int): String =
+internal fun intervalLabel(minutes: Int): String =
     when {
         minutes <= 0 -> stringResource(R.string.settings_sync_interval_off)
         minutes % 60 == 0 -> stringResource(R.string.settings_sync_interval_hours, minutes / 60)
@@ -625,17 +629,17 @@ private fun FormSection(state: SyncUiState, viewModel: SyncViewModel, fields: Ma
 
 /**
  * Pole hesla: text skrytý tečkami (jde ukázat), uložené heslo se nikdy nenačítá zpět do pole,
- * jen se ukáže, že je uložené, a jde ho odebrat.
+ * jen se ukáže, že je uložené, a jde ho odebrat ([onForget]; `null` = bez tlačítka).
  */
 @Composable
-private fun SecretField(
+internal fun SecretField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
     stored: Boolean,
     enabled: Boolean,
     isError: Boolean,
-    onForget: () -> Unit,
+    onForget: (() -> Unit)?,
     focus: FocusRequester,
 ) {
     var visible by remember { mutableStateOf(false) }
@@ -660,7 +664,7 @@ private fun SecretField(
             },
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
-        if (stored) {
+        if (stored && onForget != null) {
             TextButton(onClick = onForget, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.settings_sync_secret_forget))
             }
