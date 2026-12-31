@@ -1755,6 +1755,21 @@ impl Vaults {
 #[cfg(unix)]
 const DAV: &str = "https://dav.example.com/poznamky";
 
+/// Plán první synchronizace se po uložení počítá jen pro otevřený vault; připojení jiného
+/// vaultu nic nespouští.
+#[cfg(unix)]
+#[test]
+fn saving_a_connection_of_another_vault_starts_no_plan() {
+    let mut page = Vaults::new("");
+    page.app.sync.quiet_save = false;
+    let other = page.vault("druhy");
+    page.send(super::vaults::VaultsMessage::Connect(other));
+    page.fill(DAV, "tajne-heslo");
+    page.save();
+    assert!(!page.app.sync_running());
+    assert!(shows(&page.app, "Uloženo, zatím neověřeno."));
+}
+
 #[cfg(unix)]
 #[test]
 fn the_vaults_page_lists_known_vaults_and_has_no_scope_menu() {
@@ -1855,8 +1870,16 @@ fn a_vault_is_connected_edited_and_disconnected_in_its_card() {
     )));
     page.send(VaultsMessage::Cancel);
     page.settle();
-    assert!(shows(&page.app, "Připojení uloženo."));
-    assert!(shows(&page.app, "Uloženo, zatím neověřeno"));
+    // Jedna zpráva o výsledku, ne potvrzení a vedle něj „neověřeno“.
+    assert!(shows(&page.app, "Uloženo, zatím neověřeno."));
+    assert!(
+        !shows(&page.app, "Připojení uloženo.") && !shows(&page.app, "Uloženo, zatím neověřeno")
+    );
+    // Jak se synchronizuje, říká karta jako u kalendáře.
+    assert!(shows(
+        &page.app,
+        "Automaticky začne až po první synchronizaci."
+    ));
     let status = format!("WebDAV: {DAV} · uživatel user");
     assert!(shows(&page.app, &status) && !shows(&page.app, "Adresa WebDAV"));
     let written = page.connections();
@@ -5314,8 +5337,8 @@ fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
         ..Report::default()
     });
     assert!(app.prompt.is_none(), "sám se dotaz neotevře");
-    assert!(shows(app, "Úkoly: 4 smazání čeká na potvrzení"));
-    click(app, "Úkoly: 4 smazání čeká na potvrzení");
+    assert!(shows(app, "Úkoly: 4 smazání čekají na potvrzení"));
+    click(app, "Úkoly: 4 smazání čekají na potvrzení");
     assert!(matches!(app.prompt, Some(Prompt::ConfirmTasks { .. })));
     assert!(shows(app, "Smaže se v kalendáři: Úkol 1, Úkol 2, Úkol 3"));
     assert!(shows(app, "Označí se jako zrušené v poznámkách: Úkol 4"));
@@ -5325,8 +5348,10 @@ fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
     assert!(!shows(app, "Smazat a synchronizovat"));
     assert!(shows(
         app,
-        "Když zrušíš, nic se nezmění a dotaz zůstane ve stavovém řádku."
+        "Když to odložíš, nic se nezmění a dotaz zůstane ve stavovém řádku."
     ));
+    // Bezpečné tlačítko nic neruší, jen odkládá, a Enter patří jemu.
+    assert!(shows(app, "Teď ne (Enter)") && !shows(app, "Zrušit"));
     type_text(&mut live, app, "x");
     live.named(app, Named::Enter);
     assert_eq!(app.editor.editor().text(), "ab\n", "nic se nezapsalo");
@@ -5353,7 +5378,11 @@ fn a_sync_question_over_the_note_takes_the_keyboard_and_enter_never_deletes() {
         app,
         "Smaže se na serveru: n1.md, n2.md, n3.md, n4.md"
     ));
-    assert!(shows(app, "Smaže se v tomto počítači: n5.md"));
+    assert!(shows(
+        app,
+        "Smaže se v tomto počítači (kopie zůstane v .samar/sync-trash): n5.md"
+    ));
+    assert!(shows(app, "Teď ne (Enter)"));
     type_text(&mut live, app, "x");
     live.named(app, Named::Enter);
     assert_eq!(app.editor.editor().text(), "ab\nc", "nic se nezapsalo");

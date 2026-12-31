@@ -206,6 +206,8 @@ struct VaultCard {
     /// Složka na disku není.
     missing: bool,
     connection: SyncConnectionState,
+    /// S připojeným úložištěm se vault ještě nesynchronizoval.
+    first: bool,
     /// Připojený kalendář pro úkoly.
     calendar: Option<CalendarInfo>,
 }
@@ -413,10 +415,20 @@ impl Samar {
             .iter()
             .cloned()
             .chain(others)
-            .map(|path| VaultCard {
+            .map(|path| (self.sync_connection_of(&path), path))
+            .map(|(connection, path)| VaultCard {
                 open: Some(&path) == open.as_ref(),
                 missing: !path.is_dir(),
-                connection: self.sync_connection_of(&path),
+                first: match &connection {
+                    SyncConnectionState::Own(info) | SyncConnectionState::Inherited(info) => {
+                        samar_sync::engine::is_first_run(
+                            &path,
+                            &samar_sync::engine::remote_id(&info.url),
+                        )
+                    }
+                    SyncConnectionState::Disconnected | SyncConnectionState::Broken(_) => false,
+                },
+                connection,
                 calendar: self.caldav_connection_of(&path),
                 real: samar_core::sync_connections::real_vault_path(&path),
                 path,
@@ -862,11 +874,36 @@ impl Samar {
                 }
                 self.refresh_vaults();
                 let closing = after == Some(After::Close);
+                // Uložení, po kterém se jde jinam (jiný vault, konec aplikace), plán neukazuje.
+                let stays = after.is_none();
                 if let Some(next) = after {
                     task = self.continue_after(next);
                 }
+                // Nové připojení otevřeného vaultu: plán první synchronizace hned, uživatel
+                // nemusí hledat tlačítko. Plán zároveň připojení ověří.
+                let plan = stays
+                    && !self.sync.quiet_save
+                    && self.module_on(modules::SYNC)
+                    && self.settings.as_ref().is_some_and(|window| {
+                        window.vaults.cards.iter().any(|card| {
+                            card.open
+                                && card.first
+                                && (card.path == vault || card.real == vault)
+                                && matches!(card.connection, SyncConnectionState::Own(_))
+                        })
+                    });
                 if !closing || self.settings.is_none() {
-                    self.vault_note(&vault, Some(text), false);
+                    // Neověřené připojení je upozornění, ne potvrzení.
+                    let unverified = !plan && text.starts_with(crate::app::caldav::UNVERIFIED);
+                    let text = if plan {
+                        "Připojení uloženo.".to_owned()
+                    } else {
+                        text
+                    };
+                    self.vault_note(&vault, Some(text), unverified);
+                }
+                if plan {
+                    self.sync_start(true);
                 }
             }
             // Dotaz nesmí překrýt jiný dialog ani se ztratit pod ním.
@@ -1184,12 +1221,35 @@ impl Samar {
         if let SyncConnectionState::Own(own) | SyncConnectionState::Inherited(own) =
             &card.connection
             && connected
-            && last.as_ref().is_none_or(|state| state.bad)
         {
-            let verified = self
-                .sync_verified(&card.path, own)
-                .unwrap_or_else(|| "Uloženo, zatím neověřeno".to_owned());
-            info = info.push(self.small(verified, c.muted));
+            // Výsledek právě uloženého připojení říká zpráva níže; dvakrát to nezazní.
+            let noted = page
+                .note
+                .as_ref()
+                .is_some_and(|note| note.vault == card.path && !note.calendar);
+            let verified = match self.sync_verified(&card.path, own) {
+                _ if last.as_ref().is_some_and(|state| !state.bad) => None,
+                Some(verified) => Some(verified),
+                None if noted => None,
+                None => Some(crate::app::caldav::UNVERIFIED.to_owned()),
+            };
+            info = info.push(verified.map(|verified| self.small(verified, c.muted)));
+            let automatic = if own.interval == 0 {
+                "Synchronizuje se jen ručně.".to_owned()
+            } else if card.first {
+                "Automaticky začne až po první synchronizaci.".to_owned()
+            } else {
+                format!(
+                    "Synchronizuje se samo po {}.",
+                    samar_core::plural(
+                        usize::try_from(own.interval).unwrap_or(usize::MAX),
+                        "minutě",
+                        "minutách",
+                        "minutách"
+                    )
+                )
+            };
+            info = info.push(self.small(automatic, c.muted));
         }
         if card.open && connected {
             if !module_on {
@@ -1212,9 +1272,12 @@ impl Samar {
                     .wrap(),
                 );
             }
-            let asks = last.as_ref().is_some_and(|state| state.asks);
+            let held = self.sync_held().0.len();
+            let waiting = crate::app::sync::waiting_deletes(held);
             if let Some(state) = last {
-                info = info.push(if state.bad {
+                let failed = state.bad;
+                let silent = failed && held > 0 && !state.full.contains(&waiting);
+                info = info.push(if failed {
                     let line = self.outcome_line(state.full, true);
                     // Technický důvod jen v bublině.
                     match state.detail {
@@ -1224,11 +1287,16 @@ impl Samar {
                         None => line,
                     }
                 } else {
-                    self.long_text(state.full, c.muted)
+                    // Čekající mazání je výzva, ne běžný stav.
+                    self.long_text(state.full, if state.asks { c.warning } else { c.muted })
                 });
+                // Chyba běhu čekající mazání neschová: zůstává vedle ní.
+                if silent {
+                    info = info.push(self.long_text(format!("{waiting}."), c.warning));
+                }
             }
             // Mazání, které čeká na potvrzení: automatický běh se sám neptá.
-            if asks {
+            if held > 0 {
                 info = info.push(self.stop_link(
                     vault_stop("sync-ask", &card.path),
                     "Potvrdit mazání…",
@@ -1335,7 +1403,8 @@ impl Samar {
                 "sync",
                 "Synchronizovat teď",
                 "Synchronizovat vault se serverem; první běh nejdřív ukáže plán".to_owned(),
-                true,
+                // Dokud první synchronizace neproběhla, je to další krok.
+                card.first,
                 (!self.sync_running()).then(|| msg(VaultsMessage::Sync)),
             );
         }

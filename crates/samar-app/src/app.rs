@@ -2887,6 +2887,8 @@ pub(crate) mod tests {
         // Bez animací: panel se skryje hned a téma se nepřelívá, jako dřív (testy animací si
         // je zapnou samy).
         app.look.reduce_system = true;
+        // Testy se serverem nemluví: plán po uložení připojení si zapne jen test, který ho zkouší.
+        app.sync.quiet_save = true;
         app
     }
 

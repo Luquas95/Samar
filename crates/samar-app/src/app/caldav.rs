@@ -239,6 +239,11 @@ pub(crate) struct CalDavState {
     /// Konflikty posledního běhu, který nějaké měl. Zůstávají i po dalších bězích bez
     /// konfliktu, aby šlo dohledat, co se zahodilo; smaže je až odpojení kalendáře.
     conflicts: Vec<Conflict>,
+    /// Čas běhu, ve kterém ty konflikty vznikly.
+    conflicts_at: String,
+    /// Mazání, která čekala na potvrzení, než poslední běh selhal: chyba běhu čekající dotaz
+    /// neschová.
+    held: Vec<HeldDelete>,
     /// Kdy se spustí další automatická synchronizace.
     next: Option<Instant>,
     /// Mazání potvrzená v dialogu; použijí se v dalším běhu.
@@ -496,7 +501,7 @@ fn delete_lines(held: &[HeldDelete]) -> Vec<String> {
     let (first, last) = match Side::of(held) {
         Side::Notes => (
             format!(
-                "Synchronizace by najednou označila jako zrušené {}. V poznámkách zůstanou.",
+                "Synchronizace by najednou označila jako zrušené {}. Z poznámek nic nezmizí.",
                 tasks(held.len())
             ),
             "Častěji je to chyba (vyprázdněný kalendář) než záměr. Potvrď to jen tehdy, když jsi \
@@ -574,8 +579,7 @@ fn hrefs(held: &[HeldDelete]) -> Vec<String> {
 }
 
 /// Dotaz na mazání, které po běhu čeká na potvrzení.
-fn delete_question(report: &Report) -> Option<Question> {
-    let held = &report.held_deletes;
+fn delete_question(held: &[HeldDelete]) -> Option<Question> {
     (!held.is_empty()).then(|| Question {
         first: false,
         lines: delete_lines(held),
@@ -595,12 +599,17 @@ fn question(dry_run: bool, manual: bool, report: &Report) -> Option<Question> {
             side: Side::of(&report.held_deletes),
         });
     }
-    delete_question(report).filter(|_| manual)
+    delete_question(&report.held_deletes).filter(|_| manual)
 }
 
 /// Souhrn běhu pro stavový řádek a kartu vaultu.
 fn summary(report: &Report) -> String {
+    // Konflikty první: stavový řádek dlouhý souhrn zkrátí a o ně nesmí přijít.
     let mut parts: Vec<String> = [
+        (
+            report.conflicts.len(),
+            ["konflikt", "konflikty", "konfliktů"],
+        ),
         (report.uploaded, ["nahrán", "nahrány", "nahráno"]),
         (
             report.changed_remote,
@@ -628,10 +637,6 @@ fn summary(report: &Report) -> String {
             ],
         ),
         (report.cancelled_local, ["zrušen", "zrušeny", "zrušeno"]),
-        (
-            report.conflicts.len(),
-            ["konflikt", "konflikty", "konfliktů"],
-        ),
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
@@ -1020,11 +1025,7 @@ impl Samar {
             self.caldav_start(true);
             return Task::none();
         }
-        let waiting = match &self.caldav.last {
-            Some((_, Ok(report))) => delete_question(report),
-            _ => None,
-        };
-        match waiting {
+        match delete_question(self.caldav_held()) {
             Some(asked) => {
                 self.caldav_show(asked);
                 Task::none()
@@ -1165,12 +1166,18 @@ impl Samar {
             }
             Some((at, Err(error))) => {
                 let (text, detail) = run_error(error);
+                // Mazání, které čekalo před chybou, čeká dál a kliknutí otevře jeho dotaz.
+                let held = self.caldav_held().len();
                 Some(Status {
-                    label: "Úkoly: nepovedlo se".to_owned(),
+                    label: if held > 0 {
+                        format!("Úkoly: nepovedlo se, {}", waiting_deletes(held))
+                    } else {
+                        "Úkoly: nepovedlo se".to_owned()
+                    },
                     full: format!("Úkoly {at}: nepovedlo se. {text}"),
                     detail,
                     bad: true,
-                    asks: false,
+                    asks: held > 0,
                 })
             }
             None => None,
@@ -1184,13 +1191,29 @@ impl Samar {
     }
 
     /// Zapíše výsledek běhu. Konflikty si pamatuje, dokud je nenahradí běh s dalšími.
+    /// Chyba běhu nechá čekat mazání, které čekalo před ní.
     fn caldav_done(&mut self, at: String, result: Result<Report, String>) {
-        if let Ok(report) = &result
-            && !report.conflicts.is_empty()
-        {
-            self.caldav.conflicts = report.conflicts.clone();
+        match &result {
+            Ok(report) if !report.conflicts.is_empty() => {
+                self.caldav.conflicts = report.conflicts.clone();
+                self.caldav.conflicts_at = at.clone();
+            }
+            Ok(_) => {}
+            Err(_) => {
+                if let Some((_, Ok(before))) = self.caldav.last.take() {
+                    self.caldav.held = before.held_deletes;
+                }
+            }
         }
         self.caldav.last = Some((at, result));
+    }
+
+    /// Mazání, která čekají na potvrzení: z posledního běhu, po jeho chybě ta z běhu před ním.
+    pub(super) fn caldav_held(&self) -> &[HeldDelete] {
+        match &self.caldav.last {
+            Some((_, Ok(report))) => &report.held_deletes,
+            _ => &self.caldav.held,
+        }
     }
 
     /// Co se při posledním konfliktu zahodilo (pro kartu vaultu a bublinu stavu): nadpis a pod
@@ -1201,8 +1224,8 @@ impl Samar {
             return Vec::new();
         }
         let mut lines = vec![format!(
-            "Poslední {}, platí novější změna:",
-            plural(conflicts.len(), "konflikt", "konflikty", "konfliktů")
+            "Konflikty z {} (platí novější změna):",
+            self.caldav.conflicts_at
         )];
         lines.extend(conflict_lines(conflicts));
         lines
@@ -1220,12 +1243,12 @@ impl Samar {
         self.caldav_state().map(|state| (state.label, state.bad))
     }
 
-    /// Čeká po posledním běhu mazání na potvrzení? (Plán první synchronizace se nepočítá.)
-    pub(super) fn caldav_deletes_waiting(&self) -> bool {
-        !self.caldav.plan_waiting
-            && !self.caldav_running()
-            && self.module_on(modules::CALDAV)
-            && matches!(&self.caldav.last, Some((_, Ok(report))) if !report.held_deletes.is_empty())
+    /// Kolik mazání čeká na potvrzení (plán první synchronizace se nepočítá, během běhu nic).
+    pub(super) fn caldav_deletes_waiting(&self) -> usize {
+        if self.caldav.plan_waiting || self.caldav_running() || !self.module_on(modules::CALDAV) {
+            return 0;
+        }
+        self.caldav_held().len()
     }
 
     /// Co se při posledním běhu nepovedlo (pro kartu vaultu).
@@ -1398,7 +1421,7 @@ impl Samar {
             }
             let at = crate::clock::now().strftime("%H:%M").to_string();
             let Ok(report) = &result else {
-                self.caldav.last = Some((at, result));
+                self.caldav_done(at, result);
                 return;
             };
             if !dry_run && changed_notes(report) {
@@ -1992,17 +2015,13 @@ mod tests {
         assert_eq!(asked.side, Side::Both);
         assert_eq!(Side::Both.confirm().0, "Potvrdit a synchronizovat");
         // Jen zrušení v poznámkách: nic nezmizí a tlačítko nemluví o mazání.
-        let notes = delete_question(&Report {
-            held_deletes: held[7..].to_vec(),
-            ..Report::default()
-        })
-        .unwrap();
+        let notes = delete_question(&held[7..]).unwrap();
         assert_eq!(notes.side, Side::Notes);
         assert_eq!(Side::Notes.title(), "Potvrdit zrušení úkolů");
         assert_eq!(Side::Notes.confirm().0, "Označit jako zrušené");
         assert_eq!(
             notes.lines[0],
-            "Synchronizace by najednou označila jako zrušené 1 úkol. V poznámkách zůstanou."
+            "Synchronizace by najednou označila jako zrušené 1 úkol. Z poznámek nic nezmizí."
         );
         assert!(
             !notes.lines.iter().any(|line| line.contains("zmizet")),
@@ -2010,11 +2029,7 @@ mod tests {
             notes.lines
         );
         // Jen mazání v kalendáři.
-        let calendar = delete_question(&Report {
-            held_deletes: held[..7].to_vec(),
-            ..Report::default()
-        })
-        .unwrap();
+        let calendar = delete_question(&held[..7]).unwrap();
         assert_eq!(calendar.side, Side::Calendar);
         assert_eq!(Side::Calendar.confirm().0, "Smazat v kalendáři");
         assert_eq!(
@@ -2023,7 +2038,7 @@ mod tests {
         );
         // Automatický běh dialog neotevírá; dotaz čeká, až ho uživatel otevře sám.
         assert_eq!(question(false, false, &report), None);
-        assert_eq!(delete_question(&report), Some(asked));
+        assert_eq!(delete_question(&report.held_deletes), Some(asked));
         // Plán první synchronizace čekající mazání vyjmenuje taky.
         let plan = question(true, true, &report).unwrap();
         assert!(plan.first && plan.deletes.len() == 8);
@@ -2078,7 +2093,7 @@ mod tests {
             ..Report::default()
         });
         let lines = app.caldav_conflicts();
-        assert_eq!(lines[0], "Poslední 2 konflikty, platí novější změna:");
+        assert_eq!(lines[0], "Konflikty z 10:00 (platí novější změna):");
         assert!(lines[1].starts_with("Objednat revizi: ponechán termín") && lines.len() == 3);
         // Stavový řádek má jen počet; jména jsou v bublině.
         let state = app.caldav_state().unwrap();
@@ -2130,7 +2145,7 @@ mod tests {
         };
         assert_eq!(
             summary(&report),
-            "1 smazán v kalendáři, 2 zrušeny, 1 konflikt, 4 smazání čeká na potvrzení, nepovedlo se: 1"
+            "1 konflikt, 1 smazán v kalendáři, 2 zrušeny, 4 smazání čekají na potvrzení, nepovedlo se: 1"
         );
         // „Beze změn“ vedle chyby by mátlo.
         let failed = Report {
@@ -2202,7 +2217,7 @@ mod tests {
         };
         app.caldav.last = Some(("10:00".to_owned(), Ok(report)));
         let (shown, state) = label(&app);
-        assert_eq!(shown, "Úkoly: 4 smazání čeká na potvrzení");
+        assert_eq!(shown, "Úkoly: 4 smazání čekají na potvrzení");
         assert!(state.asks && state.tip().contains("otevřeš dotaz"));
         // Kliknutí dotaz otevře; Enter ho nepotvrdí.
         let _ = app.update(Message::CalDavAsk);
@@ -2225,6 +2240,22 @@ mod tests {
             app.prompt.is_none() && app.caldav_state().unwrap().asks,
             "čeká dál"
         );
+        // Chyba dalšího běhu čekající mazání neschová: stav ho hlásí dál a kliknutí otevře dotaz.
+        app.caldav_done("10:05".to_owned(), Err("x".to_owned()));
+        let state = app.caldav_state().unwrap();
+        assert_eq!(
+            state.label,
+            "Úkoly: nepovedlo se, 4 smazání čekají na potvrzení"
+        );
+        assert!(state.bad && state.asks && app.caldav_deletes_waiting() == 4);
+        let _ = app.update(Message::CalDavAsk);
+        assert!(matches!(
+            &app.prompt,
+            Some(Prompt::ConfirmTasks { first: false, deletes, .. }) if deletes.len() == 4
+        ));
+        let _ = app.update(Message::PromptCancel);
+        app.caldav_done("10:06".to_owned(), Ok(Report::default()));
+        assert_eq!(app.caldav_deletes_waiting(), 0);
     }
 
     #[test]

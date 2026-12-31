@@ -131,7 +131,7 @@ fn whole_words(shown: String, full: &str) -> String {
             None => cut,
         }
     };
-    format!("{}…", kept.trim_end())
+    format!("{}…", kept.trim_end().trim_end_matches(','))
 }
 
 /// Rozdělí šířku `room` mezi hlášky, které chtějí `wants`: kratší dostanou celou svou šířku,
@@ -512,7 +512,9 @@ const STATUS_CHARS: usize = 60;
 
 /// Stav synchronizace pro stavový řádek: první řádek textu, zkrácený výpustkou.
 pub(crate) fn status_label(label: &str) -> String {
-    shorten(label.lines().next().unwrap_or_default(), STATUS_CHARS)
+    let line = label.lines().next().unwrap_or_default();
+    // Nikdy uprostřed slova: z „1 konflikt“ nesmí zbýt „1 konfli…“.
+    whole_words(shorten(line, STATUS_CHARS), line)
 }
 
 /// Zkrátí text na `max` znaků s výpustkou.
@@ -559,6 +561,15 @@ mod tests {
         let short = shorten(&"x".repeat(200), 90);
         assert_eq!(short.chars().count(), 90);
         assert!(short.ends_with('…'));
+        // Stav synchronizace se zkracuje na celá slova, nikdy uprostřed slova.
+        let long = "Úkoly 10:00: 2 konflikty, 12 nahráno, 13 změněno v kalendáři, 14 smazáno \
+                    v kalendáři";
+        let label = status_label(long);
+        assert_eq!(label, "Úkoly 10:00: 2 konflikty, 12 nahráno, 13 změněno v…");
+        assert_eq!(
+            status_label("Sync 10:00: beze změn"),
+            "Sync 10:00: beze změn"
+        );
     }
 
     #[test]

@@ -21,12 +21,19 @@ use crate::app::caldav::{
 use crate::app::focus_ring::stop_id;
 use crate::app::settings::{After, ScrollTarget, SettingsMessage, VAULTS, field_id, focus_id};
 use crate::app::settings_view::{NumberField, step_of};
+use crate::app::sync::waiting_deletes;
 use crate::app::sync_connections::{FormError, FormField, SaveError};
 use crate::app::{Message, Prompt, Samar, modules};
 use crate::{secrets, style};
 
 /// Chyba u adresy, která není kalendář, když je na serveru z čeho vybírat.
 const PICK_ONE: &str = "Tohle není kalendář pro úkoly. Vyber jeden ze seznamu níže.";
+
+/// Je to tatáž adresa kalendáře? Lomítko na konci ani mezery kolem nerozhodují.
+fn same_address(left: &str, right: &str) -> bool {
+    let bare = |url: &str| url.trim().trim_end_matches('/').to_owned();
+    bare(left) == bare(right)
+}
 
 impl Samar {
     pub(super) fn open_calendar(&self) -> Option<&CalendarDraft> {
@@ -366,8 +373,12 @@ impl Samar {
                 };
                 info = info.push(self.small(automatic, c.muted));
                 if card.open {
+                    let held = self.caldav_deletes_waiting();
+                    let waiting = waiting_deletes(held);
                     match self.caldav_state() {
                         Some(state) if state.bad => {
+                            // Chyba běhu čekající mazání neschová: zůstává vedle ní.
+                            let silent = held > 0 && !state.full.contains(&waiting);
                             let line = self.outcome_line(state.full, true);
                             // Technický důvod jen v bublině.
                             info = info.push(match state.detail {
@@ -376,23 +387,23 @@ impl Samar {
                                 }
                                 None => line,
                             });
+                            if silent {
+                                info = info.push(self.long_text(format!("{waiting}."), c.warning));
+                            }
                         }
-                        Some(state) => info = info.push(self.long_text(state.full, c.muted)),
+                        // Čekající mazání je výzva, ne běžný stav.
+                        Some(state) => {
+                            let color = if held > 0 { c.warning } else { c.muted };
+                            info = info.push(self.long_text(state.full, color));
+                        }
                         None => {
                             info = info
                                 .push(self.small("Zatím nesynchronizováno.".to_owned(), c.muted));
                         }
                     }
-                    for error in self.caldav_errors().iter().take(3) {
-                        info = info.push(self.long_text(error.clone(), c.error));
-                    }
-                    // Co se při posledním konfliktu zahodilo, jmenovitě.
-                    for line in self.caldav_conflicts() {
-                        info = info.push(self.long_text(line, c.muted));
-                    }
                     // Mazání, které čeká na potvrzení: automatický běh se sám neptá. Plán první
                     // synchronizace otevírá jen zvýrazněné tlačítko níže.
-                    if self.caldav_deletes_waiting() {
+                    if held > 0 {
                         info = info.push(
                             self.stop_link(
                                 vault_stop("calendar-ask", &card.path),
@@ -404,6 +415,13 @@ impl Samar {
                                     .to_owned(),
                             ),
                         );
+                    }
+                    for error in self.caldav_errors().iter().take(3) {
+                        info = info.push(self.long_text(error.clone(), c.error));
+                    }
+                    // Co se při konfliktu zahodilo, jmenovitě a s časem běhu.
+                    for line in self.caldav_conflicts() {
+                        info = info.push(self.long_text(line, c.muted));
                     }
                 }
             }
@@ -653,7 +671,7 @@ impl Samar {
             list = list.push(self.small("Vyber kalendář:".to_owned(), c.fg));
             for calendar in found {
                 let name = name_of(calendar);
-                let selected = calendar.url == form.fields.url.trim();
+                let selected = same_address(&calendar.url, &form.fields.url);
                 // Výběr jednoho z několika: kolečko, u vybraného plné.
                 let (ring, dot) = (style::color(c.muted), style::color(c.accent));
                 let inner = (side / 2.0).round();
@@ -734,7 +752,7 @@ impl Samar {
             Some(ProbeState::Done(Ok(ProbeResult::Found(found)))) => {
                 let picked = found
                     .iter()
-                    .find(|calendar| calendar.url == form.fields.url.trim());
+                    .find(|calendar| same_address(&calendar.url, &form.fields.url));
                 Some(match picked {
                     Some(calendar) => {
                         let name = match calendar.name.trim() {

@@ -126,6 +126,10 @@ struct State {
     token: Option<String>,
     #[serde(default)]
     links: Vec<Link>,
+    /// Položky, jejichž mazání už jednou čekalo na potvrzení. Čekají dál, i když jich
+    /// ubude pod práh pojistky: bez souhlasu se neprovede ani zbytek.
+    #[serde(default)]
+    held: Vec<String>,
 }
 
 /// Úkol nalezený v poznámce.
@@ -703,11 +707,19 @@ pub fn run(root: &Path, calendar: &dyn Calendar, options: &Options<'_>) -> Resul
         })
         .collect();
     let unconfirmed: Vec<String> = waiting.iter().map(|held| held.href.clone()).collect();
-    let hold =
+    let many =
         unconfirmed.len() > UNCONFIRMED_DELETES || unconfirmed.len() * 4 > state.links.len().max(4);
-    if hold {
-        run.report.held_deletes = waiting;
+    // Co jednou čekalo, čeká dál, dokud to uživatel nepotvrdí nebo důvod nepomine.
+    let waiting: Vec<HeldDelete> = waiting
+        .into_iter()
+        .filter(|held| many || state.held.contains(&held.href))
+        .collect();
+    let unconfirmed: Vec<String> = waiting.iter().map(|held| held.href.clone()).collect();
+    let hold = !waiting.is_empty();
+    if !options.dry_run {
+        state.held.clone_from(&unconfirmed);
     }
+    run.report.held_deletes = waiting;
 
     // 5. Provedení.
     let mut kept: Vec<Link> = Vec::new();
@@ -1135,7 +1147,12 @@ mod tests {
                     .removed
                     .borrow()
                     .iter()
-                    .filter(|(version, _)| since.is_some() && *version > after)
+                    // Položka mezitím založená znovu je změněná, ne smazaná.
+                    .filter(|(version, href)| {
+                        since.is_some()
+                            && *version > after
+                            && !self.items.borrow().contains_key(href)
+                    })
                     .map(|(_, href)| href.clone())
                     .collect(),
                 full: since.is_none(),
@@ -1685,5 +1702,58 @@ mod tests {
         assert_eq!(vault.read("Plan.md").matches("- [-] ").count(), 5);
         assert!(vault.sync(&calendar).is_quiet());
         assert_eq!(calendar.hrefs().len(), 1);
+    }
+
+    #[test]
+    fn the_rest_of_held_deletions_waits_even_below_the_threshold() {
+        let lines: String = (1..=6)
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        // Směr do poznámek: pět položek zmizí ze služby, tři z nich uživatel zachrání změnou.
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        for href in calendar.hrefs().into_iter().take(5) {
+            calendar.remove(&href);
+        }
+        let held = vault.sync(&calendar).held_deletes;
+        assert_eq!(held.len(), 5);
+        let mut text = vault.read("Plan.md");
+        for name in held.iter().take(3).map(|h| h.summary.clone()) {
+            text = text.replace(&format!("{name} 📅 2027-01"), &format!("{name} 📅 2027-02"));
+        }
+        vault.write("Plan.md", &text);
+        let report = vault.sync(&calendar);
+        assert_eq!(
+            (report.held_deletes.len(), report.cancelled_local),
+            (2, 0),
+            "{report:?}"
+        );
+        assert_eq!(vault.read("Plan.md").matches("- [-] ").count(), 0);
+        assert_eq!(vault.sync(&calendar).held_deletes.len(), 2);
+        let rest: Vec<String> = report.held_deletes.iter().map(|h| h.href.clone()).collect();
+        assert_eq!(vault.sync_with(&calendar, &rest, false).cancelled_local, 2);
+
+        // Směr do kalendáře: pět řádků zmizí z poznámky, tři se vrátí.
+        let vault = Vault::new(&[("Plan.md", &lines)]);
+        let calendar = Fake::new();
+        vault.sync(&calendar);
+        vault.write("Plan.md", "- [ ] \u{da}kol 6 📅 2027-01-06\n");
+        assert_eq!(vault.sync(&calendar).held_deletes.len(), 5);
+        let back: String = [1, 2, 3, 6]
+            .iter()
+            .map(|n| format!("- [ ] \u{da}kol {n} 📅 2027-01-0{n}\n"))
+            .collect();
+        vault.write("Plan.md", &back);
+        let report = vault.sync(&calendar);
+        assert_eq!(
+            (report.held_deletes.len(), report.deleted_remote),
+            (2, 0),
+            "{report:?}"
+        );
+        assert_eq!(calendar.hrefs().len(), 6);
+        // Jedno nové smazání pod prahem se provede samo, čekající zůstanou čekat.
+        let report = vault.sync(&calendar);
+        assert_eq!((report.held_deletes.len(), report.deleted_remote), (2, 0));
     }
 }

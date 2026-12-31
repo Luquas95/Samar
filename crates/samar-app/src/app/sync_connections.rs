@@ -202,7 +202,7 @@ impl SyncTestOutcome {
     }
 }
 
-const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i soubory by šly bez šifrování. Použij https://, nebo nešifrované spojení povol.";
+const HTTP_REFUSED: &str = "Adresa začíná http://, heslo i soubory by šly bez šifrování. Použij https://, nebo níže zapni Povolit nešifrované http://.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SyncTestState {
@@ -1082,12 +1082,17 @@ impl Samar {
             self.sync_contact_forget(&vault);
         }
         let _ = self.sync_refresh();
-        match plain {
-            Some(file) => format!(
-                "Připojení uloženo. Heslo je čitelně v souboru {}.",
-                file.display()
-            ),
-            None => "Připojení uloženo.".to_owned(),
+        // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě; dvakrát to nezazní.
+        // Server tyhle údaje už někdy přijal (ověření, dřívější synchronizace)?
+        let known = self
+            .sync
+            .contacts
+            .get(&contact_key(&vault))
+            .is_some_and(|contact| contact.url == login.url && contact.user == login.user);
+        if known {
+            "Připojení uloženo.".to_owned()
+        } else {
+            format!("{}.", super::caldav::UNVERIFIED)
         }
     }
 
@@ -1941,7 +1946,13 @@ pub(super) mod tests {
             assert!(matches!(saved(&mut app), Err(SaveError::NoKeyring(_))));
             assert!(!place.file().exists(), "bez souhlasu se nic nezapíše");
             app.sync_save(&vault, &fields, true).unwrap();
-            assert!(saved(&mut app).unwrap().contains("sync.toml"));
+            // Že je heslo čitelně v souboru, říká řádek „Heslo“ na kartě, zpráva to neopakuje.
+            assert_eq!(saved(&mut app).unwrap(), "Uloženo, zatím neověřeno.");
+            assert!(
+                fs::read_to_string(place.file())
+                    .unwrap()
+                    .contains("password")
+            );
             // Další úprava se na čitelné heslo znovu neptá.
             fields.password = None;
             fields.interval = 5;
@@ -1951,7 +1962,7 @@ pub(super) mod tests {
         let tools = tempfile::tempdir().unwrap();
         let _tool = secrets::tests::fake_tool(tools.path());
         app.sync_save(&vault, &fields, false).unwrap();
-        assert_eq!(saved(&mut app).unwrap(), "Připojení uloženo.");
+        assert_eq!(saved(&mut app).unwrap(), "Uloženo, zatím neověřeno.");
         assert!(
             !fs::read_to_string(place.file())
                 .unwrap()

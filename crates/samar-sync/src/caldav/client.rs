@@ -359,10 +359,9 @@ impl CalDav {
             }
         };
         let first = ask(&client.path, "0")?;
+        // Adresa může být přímo kalendář. I tak se hledá v celém účtu, aby šlo vybrat jiný;
+        // samotný kalendář z adresy se vrátí, jen když účet dohledat nejde.
         let direct = collections(&first, &client.origin)?;
-        if !direct.is_empty() {
-            return Ok(direct);
-        }
         let follow = |body: &str, tag: &'static str| -> Result<Option<String>, String> {
             let doc = document(body)?;
             Ok(named(doc.root_element(), tag)
@@ -371,15 +370,38 @@ impl CalDav {
                 .and_then(|h| href_path(&h, &client.origin)))
         };
         let home = match follow(&first, "calendar-home-set")? {
-            Some(home) => home,
+            Some(home) => Some(home),
             None => match follow(&first, "current-user-principal")? {
-                Some(principal) => follow(&ask(&principal, "0")?, "calendar-home-set")?
-                    .ok_or("Účet na serveru nemá kalendáře.")?,
+                Some(principal) => {
+                    let home = ask(&principal, "0")
+                        .and_then(|body| follow(&body, "calendar-home-set"))
+                        .and_then(|home| home.ok_or("Účet na serveru nemá kalendáře.".to_owned()));
+                    match home {
+                        Ok(home) => Some(home),
+                        Err(error) if direct.is_empty() => return Err(error),
+                        Err(_) => None,
+                    }
+                }
                 // Adresa může být přímo složka s kalendáři.
-                None => client.path.clone(),
+                None if direct.is_empty() => Some(client.path.clone()),
+                None => None,
             },
         };
-        let found = collections(&ask(&home, "1")?, &client.origin)?;
+        let Some(home) = home else {
+            return Ok(direct);
+        };
+        let listed = ask(&home, "1").and_then(|body| collections(&body, &client.origin));
+        let mut found = match listed {
+            Ok(found) => found,
+            Err(_) if !direct.is_empty() => return Ok(direct),
+            Err(error) => return Err(error),
+        };
+        // Kalendář z adresy v seznamu nesmí chybět, i kdyby ležel mimo složku účtu.
+        for calendar in direct.into_iter().rev() {
+            if !found.iter().any(|other| other.url == calendar.url) {
+                found.insert(0, calendar);
+            }
+        }
         if found.is_empty() {
             return Err("Na serveru není žádný kalendář pro úkoly.".to_owned());
         }
@@ -595,6 +617,8 @@ mod tests {
 
     const HOME: &str = "/dav/calendars/user/";
     const TASKS: &str = "/dav/calendars/user/ukoly/";
+    const WORK: &str = "/dav/calendars/user/prace/";
+    const ALONE: &str = "/jine/ukoly/";
 
     fn multistatus(inner: &str) -> String {
         format!("{XML}<d:multistatus {NAMESPACES}>{inner}</d:multistatus>")
@@ -622,19 +646,28 @@ mod tests {
                  <c:calendar-home-set><d:href>{HOME}</d:href></c:calendar-home-set></d:prop>\
                  <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
             ),
-            (HOME, "1") => format!(
-                "<d:response><d:href>{HOME}</d:href><d:propstat><d:prop><d:resourcetype>\
+            (HOME, "1") => {
+                format!(
+                    "<d:response><d:href>{HOME}</d:href><d:propstat><d:prop><d:resourcetype>\
                  <d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>\
                  </d:propstat></d:response>{}{}",
-                calendar_entry(TASKS, "\u{da}koly", "VTODO"),
-                calendar_entry("/dav/calendars/user/osobni/", "Osobn\u{ed}", "VEVENT"),
-            ),
+                    calendar_entry(TASKS, "\u{da}koly", "VTODO"),
+                    calendar_entry("/dav/calendars/user/osobni/", "Osobn\u{ed}", "VEVENT"),
+                ) + &calendar_entry(WORK, "Pr\u{e1}ce", "VTODO")
+            }
             (HOME, _) => format!(
                 "<d:response><d:href>{HOME}</d:href><d:propstat><d:prop><d:resourcetype>\
                  <d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>\
                  </d:propstat></d:response>"
             ),
-            (TASKS, _) => calendar_entry(TASKS, "\u{da}koly", "VTODO"),
+            // Kalendář říká i to, komu patří, jako skutečné servery.
+            (TASKS, _) => calendar_entry(TASKS, "\u{da}koly", "VTODO").replace(
+                "<d:prop>",
+                "<d:prop><d:current-user-principal><d:href>/dav/principals/user/</d:href>\
+                 </d:current-user-principal>",
+            ),
+            // Kalendář, ze kterého se k účtu dojít nedá.
+            (ALONE, _) => calendar_entry(ALONE, "Sd\u{ed}len\u{fd}", "VTODO"),
             ("/dav/calendars/user/osobni/", _) => {
                 calendar_entry("/dav/calendars/user/osobni/", "Osobn\u{ed}", "VEVENT")
             }
@@ -772,14 +805,19 @@ mod tests {
     #[test]
     fn collections_with_tasks_are_found_from_the_server_address() {
         let (origin, _) = server(true);
-        let expected = vec![Collection {
-            url: format!("{origin}{TASKS}"),
-            name: "\u{da}koly".to_owned(),
-        }];
+        let calendar = |path: &str, name: &str| Collection {
+            url: format!("{origin}{path}"),
+            name: name.to_owned(),
+        };
+        let expected = vec![calendar(TASKS, "\u{da}koly"), calendar(WORK, "Pr\u{e1}ce")];
+        // I z adresy jednoho kalendáře se najdou všechny kalendáře účtu.
         for start in ["/dav/", "/dav/principals/user/", HOME, TASKS] {
             let found = CalDav::discover(&format!("{origin}{start}"), "user", "heslo", true);
             assert_eq!(found.as_ref(), Ok(&expected), "{start}");
         }
+        // Kalendář, od kterého se k účtu dojít nedá, se vrátí sám.
+        let alone = CalDav::discover(&format!("{origin}{ALONE}"), "user", "heslo", true);
+        assert_eq!(alone, Ok(vec![calendar(ALONE, "Sd\u{ed}len\u{fd}")]));
         let none = CalDav::discover(
             &format!("{origin}/dav/calendars/user/osobni/"),
             "user",
