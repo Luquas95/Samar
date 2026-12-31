@@ -1,6 +1,7 @@
 package io.github.luquas95.samar.ui.settings
 
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,21 +101,64 @@ private class ServicesCalDavControl(private val services: CalDavServices) : CalD
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CalDavOnlyScreen(onBack: () -> Unit) {
+    val leaving = remember { CalDavLeave() }
+    val leave: () -> Unit = { if (leaving.request()) onBack() }
+    BackHandler(enabled = leaving.dirty && !leaving.asking, onBack = leave)
+    CalDavLeaveDialog(leaving, onBack)
     Scaffold(
         topBar = {
             TopAppBar(
                 colors = samarTopBarColors(),
                 title = { Text(stringResource(R.string.caldav_title)) },
-                navigationIcon = { TopBarNavigation(onBack = onBack) },
+                navigationIcon = { TopBarNavigation(onBack = leave) },
             )
         },
     ) { padding ->
         CenteredContent(modifier = Modifier.fillMaxSize().padding(padding)) { content ->
             Column(modifier = content.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                CalDavSection(moduleOn = true, header = false)
+                CalDavSection(moduleOn = true, header = false, leaving = leaving)
             }
         }
     }
+}
+
+/** Hlídá odchod z obrazovky s rozepsaným připojením kalendáře. */
+internal class CalDavLeave {
+    /** Liší se formulář kalendáře od uloženého připojení? */
+    var dirty by mutableStateOf(false)
+
+    /** Je otevřený dotaz „Zahodit neuložené změny?“. */
+    var asking by mutableStateOf(false)
+
+    /** `true` = odejít hned; s rozepsaným formulářem se nejdřív zeptá a vrátí `false`. */
+    fun request(): Boolean {
+        if (!dirty) return true
+        asking = true
+        return false
+    }
+}
+
+/** Dotaz před odchodem s rozepsaným připojením kalendáře; výchozí odpověď je zůstat. */
+@Composable
+internal fun CalDavLeaveDialog(leaving: CalDavLeave, onBack: () -> Unit) {
+    if (!leaving.asking) return
+    SamarAlertDialog(
+        onDismissRequest = { leaving.asking = false },
+        title = { Text(stringResource(R.string.settings_sync_discard_title)) },
+        text = { Text(stringResource(R.string.caldav_discard_text)) },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    leaving.asking = false
+                    leaving.dirty = false
+                    onBack()
+                },
+            ) { Text(stringResource(R.string.settings_sync_discard_action)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { leaving.asking = false }) { Text(stringResource(R.string.settings_sync_discard_stay)) }
+        },
+    )
 }
 
 /**
@@ -122,7 +167,7 @@ internal fun CalDavOnlyScreen(onBack: () -> Unit) {
  * totéž co obrazovka vypnutého modulu.
  */
 @Composable
-internal fun CalDavSection(moduleOn: Boolean, header: Boolean = true) {
+internal fun CalDavSection(moduleOn: Boolean, header: Boolean = true, leaving: CalDavLeave? = null) {
     if (header) SectionHeader(stringResource(R.string.caldav_title))
     if (!moduleOn) {
         ModuleOffNote(moduleName = stringResource(R.string.caldav_title))
@@ -146,6 +191,7 @@ internal fun CalDavSection(moduleOn: Boolean, header: Boolean = true) {
                 },
         )
     val state by viewModel.state.collectAsStateWithLifecycle()
+    SideEffect { leaving?.dirty = state.dirty }
     val resources = LocalResources.current
     val strings = remember(resources) { Strings { id, args -> resources.getString(id, *args) } }
 

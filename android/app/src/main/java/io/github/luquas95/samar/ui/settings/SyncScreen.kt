@@ -163,8 +163,14 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
         }
     }
     // Odchod s rozepsaným formulářem se nejdřív zeptá (systémové Zpět i šipka v liště).
-    val leave: () -> Unit = { if (viewModel.requestLeave()) onBack() }
-    BackHandler(enabled = state.unsavedEdits && !state.confirmLeave, onBack = leave)
+    // Totéž hlídá rozepsané připojení kalendáře; zahození formuláře synchronizace odchází rovnou.
+    val calDavLeaving = remember { CalDavLeave() }
+    val leave: () -> Unit = { if (viewModel.requestLeave() && calDavLeaving.request()) onBack() }
+    BackHandler(
+        enabled = (state.unsavedEdits || calDavLeaving.dirty) && !state.confirmLeave && !calDavLeaving.asking,
+        onBack = leave,
+    )
+    CalDavLeaveDialog(calDavLeaving, onBack)
     if (state.confirmLeave) {
         SamarAlertDialog(
             onDismissRequest = viewModel::stay,
@@ -206,7 +212,7 @@ private fun SyncScreen(state: SyncUiState, viewModel: SyncViewModel, onBack: () 
                 }
                 item(key = "form") { Column { FormSection(state, viewModel, fields) } }
                 // Úkoly v kalendáři (CalDAV): samostatné připojení pod připojením poznámek.
-                item(key = "caldav") { Column { CalDavSection(moduleOn = calDavOn) } }
+                item(key = "caldav") { Column { CalDavSection(moduleOn = calDavOn, leaving = calDavLeaving) } }
             }
         }
     }
