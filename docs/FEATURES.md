@@ -69,7 +69,7 @@ platí pro desktop Linux; omezení Androidu jsou [na konci](#android-verze-v-ice
 | Claudian (realclaudian) | panel s Claude Code, vault jako pracovní adresář | **základ**: každý prompt běží zvlášť, konverzace nenavazuje |
 | Jira Issue | modul `jira`: blok `jira` (`key:` nebo `jql:`), přihlášení jen v globálním nastavení | **náhrada**; ověřeno proti zkušebnímu serveru, se skutečnou Jirou neověřeno |
 | Remotely Save | modul `sync`: synchronizace WebDAV | **náhrada**; ověřeno proti Nextcloudu v kontejneru, ne proti produkčnímu serveru |
-| pluginy pro synchronizaci úkolů s kalendářem (CalDAV) | modul `caldav`: úkoly s termínem jako položky `VTODO` v kalendáři CalDAV, obousměrně | **základ**: jen úkoly, přihlášení heslem (ne OAuth); se skutečnou službou zatím neověřeno |
+| pluginy pro synchronizaci úkolů s kalendářem (CalDAV) | modul `caldav`: úkoly s termínem jako položky `VTODO` v kalendáři CalDAV, obousměrně | **základ**: jen úkoly, přihlášení heslem (ne OAuth); na počítači ověřeno proti serveru Radicale, na Androidu zatím chybí |
 
 ## Nainstalované, zatím vypnuté pluginy (také v plánu)
 
